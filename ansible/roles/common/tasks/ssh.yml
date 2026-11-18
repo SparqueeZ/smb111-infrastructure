@@ -10,3 +10,24 @@
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
   notify: Redémarrer ssh
+
+- name: Autoriser les clés SSH de l'équipe
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user }}"
+    key: "{{ item }}"
+    state: present
+    exclusive: false
+  loop: "{{ admin_ssh_public_keys }}"
+  loop_control:
+    label: "{{ item.split()[-1] }}"
+  tags: [ssh_keys]
+
+- name: Retirer les clés SSH révoquées
+  ansible.posix.authorized_key:
+    user: "{{ ansible_user }}"
+    key: "{{ item }}"
+    state: absent
+  loop: "{{ admin_ssh_revoked_keys }}"
+  loop_control:
+    label: "{{ item.split()[-1] }}"
+  tags: [ssh_keys]

@@ -11,6 +11,14 @@ ansible_user: ubuntu
 asgard_admin_ip: 10.0.50.31
 asgard_app_ip: 10.0.50.33
 
+# Clés SSH publiques de l'équipe, autorisées sur ansible_user des trois nœuds (rôle common, ssh.yml).
+# Ajout seulement : la clé injectée par Terraform (cloudstack_ssh_keypair) reste en place.
+# Retirer un accès : passer la clé dans admin_ssh_revoked_keys plutôt que la supprimer d'ici.
+admin_ssh_public_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHrjQ7G4ocam+83GmL7RcordZKrqiKqmL+RYja9ICBq4 leb@smb111-wsl
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKn/4CtSc5XOTTS9Y0LTkoJs8nEjxYINcKSErRInhrPI hugow@wsl
+admin_ssh_revoked_keys: []
+
 # Réseau et noms
 asgard_domain: asgard.internal
 asgard_subnet: 10.35.10.0/24
@@ -30,6 +38,9 @@ k8s_addons_dir: /etc/kubernetes/addons
 calico_version: v3.33.0
 # MTU des pods : 1450 sur les interfaces du tier, moins 50 octets d'en-tête VXLAN.
 k8s_pod_mtu: 1400
+
+# kubeconfig d'administration sur le poste (07_kubeconfig.yml), hors du dépôt.
+k8s_local_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-admin.kubeconfig"
 
 # Système
 asgard_timezone: Europe/Paris
