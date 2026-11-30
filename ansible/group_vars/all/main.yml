@@ -18,6 +18,7 @@ admin_ssh_public_keys:
   - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHrjQ7G4ocam+83GmL7RcordZKrqiKqmL+RYja9ICBq4 leb@smb111-wsl
   - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKn/4CtSc5XOTTS9Y0LTkoJs8nEjxYINcKSErRInhrPI hugow@wsl
   - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM79ZXzv6ZLoJy8M9ZkeZ+aE0AsfhGOPGIyxTJpRMm9p romain@smb111
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdfzGhvmO5T4t6AMMu/IOfqfTkPrQjTSz8JY7E8KXw5 nbazin@smb111
 admin_ssh_revoked_keys: []
 
 # Réseau et noms
