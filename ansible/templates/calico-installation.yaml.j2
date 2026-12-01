@@ -1,5 +1,5 @@
-# Géré par Ansible (04_control_plane.yml). Décision D-04 (docs/architecture/decisions.md).
 ---
+# Géré par Ansible (04_control_plane.yml). Décision D-04 (docs/architecture/decisions.md).
 apiVersion: operator.tigera.io/v1
 kind: Installation
 metadata:
@@ -17,6 +17,11 @@ spec:
         encapsulation: VXLAN
         natOutgoing: Enabled
         nodeSelector: all()
+        # Valeurs par défaut posées par l'opérateur, déclarées pour garder l'apply idempotent.
+        allowedUses: [Workload, Tunnel]
+        assignmentMode: Automatic
+        disableBGPExport: false
+        disableNewAllocations: false
 ---
 apiVersion: operator.tigera.io/v1
 kind: APIServer

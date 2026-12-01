@@ -1,0 +1,39 @@
+# Preuve EXG GEN 01 / EXG GEN 09 — cluster Asgard
+# Relevé : 2026-11-11T12:58:25+01:00 sur odin-cp-01
+
+$ kubectl get nodes -o wide
+NAME         STATUS   ROLES           AGE     VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE             KERNEL-VERSION              CONTAINER-RUNTIME
+odin-cp-01   Ready    control-plane   2m46s   v1.37.2   10.35.10.10   <none>        Ubuntu 24.04.5 LTS   6.8.0-147-generic (amd64)   containerd://2.2.1
+thor-wk-01   Ready    <none>          64s     v1.37.2   10.35.10.11   <none>        Ubuntu 24.04.5 LTS   6.8.0-147-generic (amd64)   containerd://2.2.1
+tyr-wk-02    Ready    <none>          64s     v1.37.2   10.35.10.12   <none>        Ubuntu 24.04.5 LTS   6.8.0-147-generic (amd64)   containerd://2.2.1
+
+$ kubectl get pods -A -o wide
+NAMESPACE         NAME                                       READY   STATUS    RESTARTS   AGE     IP               NODE         NOMINATED NODE   READINESS GATES
+calico-system     calico-kube-controllers-57ff8d7fc4-c69hv   1/1     Running   0          112s    10.244.251.133   odin-cp-01   <none>           <none>
+calico-system     calico-node-jj9ss                          1/1     Running   0          112s    10.35.10.10      odin-cp-01   <none>           <none>
+calico-system     calico-node-ncxgq                          1/1     Running   0          64s     10.35.10.12      tyr-wk-02    <none>           <none>
+calico-system     calico-node-zqhj5                          1/1     Running   0          63s     10.35.10.11      thor-wk-01   <none>           <none>
+calico-system     calico-typha-67899f9ddc-cdmsk              1/1     Running   0          112s    10.35.10.10      odin-cp-01   <none>           <none>
+calico-system     calico-typha-67899f9ddc-rk5jz              1/1     Running   0          54s     10.35.10.12      tyr-wk-02    <none>           <none>
+calico-system     calico-webhooks-648955b74-2gznx            1/1     Running   0          112s    10.244.251.130   odin-cp-01   <none>           <none>
+calico-system     calico-webhooks-648955b74-zb5r9            1/1     Running   0          112s    10.244.251.129   odin-cp-01   <none>           <none>
+calico-system     csi-node-driver-czbw4                      2/2     Running   0          112s    10.244.251.131   odin-cp-01   <none>           <none>
+calico-system     csi-node-driver-khmn7                      2/2     Running   0          64s     10.244.24.193    thor-wk-01   <none>           <none>
+calico-system     csi-node-driver-l926l                      2/2     Running   0          64s     10.244.82.65     tyr-wk-02    <none>           <none>
+kube-system       coredns-559f6c778d-dr2h2                   1/1     Running   0          2m36s   10.244.251.134   odin-cp-01   <none>           <none>
+kube-system       coredns-559f6c778d-l6m9k                   1/1     Running   0          2m36s   10.244.251.132   odin-cp-01   <none>           <none>
+kube-system       etcd-odin-cp-01                            1/1     Running   0          2m45s   10.35.10.10      odin-cp-01   <none>           <none>
+kube-system       kube-apiserver-odin-cp-01                  1/1     Running   0          2m45s   10.35.10.10      odin-cp-01   <none>           <none>
+kube-system       kube-controller-manager-odin-cp-01         1/1     Running   0          2m45s   10.35.10.10      odin-cp-01   <none>           <none>
+kube-system       kube-proxy-2mpx4                           1/1     Running   0          64s     10.35.10.11      thor-wk-01   <none>           <none>
+kube-system       kube-proxy-gqrkg                           1/1     Running   0          64s     10.35.10.12      tyr-wk-02    <none>           <none>
+kube-system       kube-proxy-x46rc                           1/1     Running   0          2m36s   10.35.10.10      odin-cp-01   <none>           <none>
+kube-system       kube-scheduler-odin-cp-01                  1/1     Running   0          2m45s   10.35.10.10      odin-cp-01   <none>           <none>
+tigera-operator   tigera-operator-7c96ff8686-7sctt           1/1     Running   0          2m36s   10.35.10.10      odin-cp-01   <none>           <none>
+
+$ kubectl get tigerastatus
+NAME        AVAILABLE   PROGRESSING   DEGRADED   SINCE   MESSAGE
+apiserver   True        False         False      69s     All objects available
+calico      True        False         False      24s     All objects available
+ippools     True        False         False      105s    All objects available
+tiers       True        False         False      104s    All objects available

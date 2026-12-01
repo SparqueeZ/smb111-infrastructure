@@ -14,3 +14,6 @@
 
 - name: Workers
   ansible.builtin.import_playbook: 05_workers.yml
+
+- name: Outillage de déploiement
+  ansible.builtin.import_playbook: 06_tooling.yml

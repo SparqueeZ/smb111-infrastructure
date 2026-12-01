@@ -1,0 +1,86 @@
+---
+# Lot 4 — outillage de déploiement sur Odin : helm et client Python Kubernetes.
+# Tous les manifests des lots suivants passent par kubernetes.core.k8s / kubernetes.core.helm (EXG GEN 03).
+- name: Outillage de déploiement Kubernetes
+  hosts: control_plane
+  become: true
+  tasks:
+    # python3-kubernetes d'Ubuntu 24.04 est en 22.6, kubernetes.core 6.x exige >= 24.2 :
+    # environnement virtuel dédié, utilisé seulement par les modules kubernetes.core.
+    - name: Installer python3-venv
+      ansible.builtin.apt:
+        name: python3-venv
+        state: present
+
+    - name: Installer le client Python Kubernetes dans un environnement virtuel
+      ansible.builtin.pip:
+        name: "{{ k8s_python_packages }}"
+        virtualenv: "{{ k8s_python_venv }}"
+        virtualenv_command: python3 -m venv
+
+    - name: Relever la version de helm installée
+      ansible.builtin.command:
+        argv: [/usr/local/bin/helm, version, --template, "{{ '{{' }} .Version {{ '}}' }}"]
+      register: helm_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Installer helm
+      when: helm_installed.rc != 0 or helm_installed.stdout != helm_version
+      block:
+        - name: Télécharger l'archive helm (somme SHA-256 officielle vérifiée)
+          ansible.builtin.get_url:
+            url: "https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz"
+            dest: "/tmp/helm-{{ helm_version }}-linux-amd64.tar.gz"
+            checksum: "sha256:https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz.sha256sum"
+            mode: "0644"
+
+        - name: Extraire le binaire helm
+          ansible.builtin.unarchive:
+            src: "/tmp/helm-{{ helm_version }}-linux-amd64.tar.gz"
+            dest: /usr/local/bin
+            remote_src: true
+            include: [linux-amd64/helm]
+            extra_opts: [--strip-components=1]
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Supprimer l'archive helm
+          ansible.builtin.file:
+            path: "/tmp/helm-{{ helm_version }}-linux-amd64.tar.gz"
+            state: absent
+
+- name: Vérifier l'accès à l'API par les modules kubernetes.core
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  tasks:
+    - name: Lister les nœuds par kubernetes.core.k8s_info
+      kubernetes.core.k8s_info:
+        kind: Node
+        kubeconfig: /etc/kubernetes/admin.conf
+      register: k8s_nodes_info
+
+    - name: Afficher les nœuds et leur état
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.metadata.name }} :
+          {{ (item.status.conditions | selectattr('type', 'equalto', 'Ready') | first).status }}
+      loop: "{{ k8s_nodes_info.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Contrôler les trois nœuds
+      ansible.builtin.assert:
+        that:
+          - k8s_nodes_info.resources | length == groups['k8s'] | length
+        fail_msg: "kubernetes.core.k8s_info ne renvoie pas {{ groups['k8s'] | length }} nœuds."
+
+    - name: Vérifier helm par kubernetes.core.helm_info
+      kubernetes.core.helm_info:
+        name: absent-de-test
+        release_namespace: default
+        kubeconfig: /etc/kubernetes/admin.conf
+        binary_path: /usr/local/bin/helm

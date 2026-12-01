@@ -76,13 +76,36 @@
         mode: "0755"
       tags: [cni]
 
-    - name: Télécharger le manifest de l'opérateur Tigera (version figée)
+    # Depuis Calico 3.30, les CRD sont livrées à part (operator-crds.yaml), avant l'opérateur.
+    - name: Télécharger les manifests Calico (version figée)
       ansible.builtin.get_url:
-        url: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/tigera-operator.yaml"
-        dest: "{{ k8s_addons_dir }}/tigera-operator-{{ calico_version }}.yaml"
+        url: "https://raw.githubusercontent.com/projectcalico/calico/{{ calico_version }}/manifests/{{ item }}.yaml"
+        dest: "{{ k8s_addons_dir }}/{{ item }}-{{ calico_version }}.yaml"
         owner: root
         group: root
         mode: "0644"
+      loop:
+        - operator-crds
+        - tigera-operator
+      tags: [cni]
+
+    - name: Vérifier si les CRD Calico sont déjà installées
+      ansible.builtin.command:
+        argv: [kubectl, get, crd, installations.operator.tigera.io, --ignore-not-found, --output, name]
+      register: calico_crds
+      changed_when: false
+      tags: [cni]
+
+    # kubectl create et non apply : les CRD dépassent la taille permise pour l'annotation d'apply.
+    - name: Installer les CRD Calico
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - create
+          - --filename
+          - "{{ k8s_addons_dir }}/operator-crds-{{ calico_version }}.yaml"
+      when: calico_crds.stdout | length == 0
+      changed_when: true
       tags: [cni]
 
     - name: Vérifier si l'opérateur Tigera est déjà installé
@@ -93,7 +116,6 @@
       failed_when: calico_operator.rc != 0 and 'NotFound' not in calico_operator.stderr
       tags: [cni]
 
-    # kubectl create et non apply : les CRD dépassent la taille permise pour l'annotation d'apply.
     - name: Installer l'opérateur Tigera
       ansible.builtin.command:
         argv:

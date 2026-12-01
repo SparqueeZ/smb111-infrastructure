@@ -41,6 +41,13 @@ calico_version: v3.33.0
 # MTU des pods : 1450 sur les interfaces du tier, moins 50 octets d'en-tête VXLAN.
 k8s_pod_mtu: 1400
 
+# Outillage de déploiement sur Odin (06_tooling.yml).
+# Les plays qui utilisent kubernetes.core fixent ansible_python_interpreter sur ce venv.
+helm_version: v4.3.1
+k8s_python_venv: /opt/ansible-k8s
+k8s_python_packages:
+  - kubernetes==37.0.1
+
 # kubeconfig d'administration sur le poste (07_kubeconfig.yml), hors du dépôt.
 k8s_local_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-admin.kubeconfig"
 
