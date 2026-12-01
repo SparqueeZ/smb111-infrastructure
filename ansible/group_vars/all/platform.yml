@@ -1,0 +1,14 @@
+---
+# Lot 5 — services de plateforme (08_platform.yml).
+platform_namespaces:
+  - traefik
+  - cert-manager
+  - data
+  - identity
+  - emarge
+  - monitoring
+
+# Stockage : local-path-provisioner, disque local des workers.
+local_path_version: v0.0.37
+local_path_helper_image: docker.io/library/busybox:1.37.0
+local_path_dir: /opt/local-path-provisioner

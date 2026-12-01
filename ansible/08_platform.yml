@@ -1,0 +1,45 @@
+---
+# Lot 5 — services de plateforme : namespaces et stockage persistant.
+# Les modules kubernetes.core s'exécutent sur Odin, dans l'environnement virtuel de 06_tooling.yml.
+- name: Services de plateforme
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Créer les namespaces
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ item }}"
+            labels:
+              app.kubernetes.io/part-of: asgard
+      loop: "{{ platform_namespaces }}"
+      tags: [namespaces]
+
+    - name: Déployer local-path-provisioner
+      kubernetes.core.k8s:
+        state: present
+        template: local-path-storage.yaml.j2
+      tags: [storage]
+
+    - name: Attendre local-path-provisioner
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: local-path-provisioner
+        namespace: local-path-storage
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 180
+      tags: [storage]

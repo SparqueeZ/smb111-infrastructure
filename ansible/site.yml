@@ -17,3 +17,6 @@
 
 - name: Outillage de déploiement
   ansible.builtin.import_playbook: 06_tooling.yml
+
+- name: Services de plateforme
+  ansible.builtin.import_playbook: 08_platform.yml
