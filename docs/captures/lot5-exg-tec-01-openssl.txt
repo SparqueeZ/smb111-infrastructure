@@ -1,0 +1,105 @@
+# Preuve EXG TEC 01 — chaîne TLS de emarge.asgard.internal
+# Relevé : 2026-12-01T23:03:48+01:00 depuis WSL sur le poste de Baptiste, VPN NetBird
+# Identifiants de session TLS masqués (sans rapport avec la chaîne).
+# Page provisoire (namespace preuve-tls, whoami) ; certificat émis par le ClusterIssuer asgard-ca.
+
+$ getent hosts emarge.asgard.internal
+10.0.50.33      emarge.asgard.internal
+
+$ openssl s_client -connect emarge.asgard.internal:443 -servername emarge.asgard.internal -verify_hostname emarge.asgard.internal -showcerts -CAfile docs/security/asgard-root-ca.crt </dev/null
+depth=2 O = SMB111 Emarge, CN = Asgard Root CA
+verify return:1
+depth=1 O = SMB111 Emarge, CN = Asgard Intermediate CA
+verify return:1
+depth=0 CN = emarge.asgard.internal
+verify return:1
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN = emarge.asgard.internal
+   i:O = SMB111 Emarge, CN = Asgard Intermediate CA
+   a:PKEY: rsaEncryption, 2048 (bit); sigalg: ecdsa-with-SHA384
+   v:NotBefore: Dec  1 22:03:18 2026 GMT; NotAfter: Mar  1 22:03:18 2027 GMT
+-----BEGIN CERTIFICATE-----
+MIICrDCCAjGgAwIBAgIULpq52eZl2OHaJV+r6jKxBzdWJ60wCgYIKoZIzj0EAwMw
+OTEWMBQGA1UEChMNU01CMTExIEVtYXJnZTEfMB0GA1UEAxMWQXNnYXJkIEludGVy
+bWVkaWF0ZSBDQTAeFw0yNjEyMDEyMjAzMThaFw0yNzAzMDEyMjAzMThaMCExHzAd
+BgNVBAMTFmVtYXJnZS5hc2dhcmQuaW50ZXJuYWwwggEiMA0GCSqGSIb3DQEBAQUA
+A4IBDwAwggEKAoIBAQDn7ZHRB2wB1n4gdU0cNt/Yqwt6wwzAMwFpby2KXea6Epnf
+/DND83A43zKUyo0Em3qlS8OomGsGNYl/RqV2KX7NAXaAxRI+hdLO50Jj67zuDWOD
+i42gRE5KX+uI6Uo+V/xVUon4qSwSVjC0XIL7m7AGLGnqqgwajf+qhPwozgGgxq4G
+dlGP5Jqy0uXROvBQ6ktfiBRlgCszqdC07R8xQnGbsMFaKawBX+vV/yGFQK8ZIBw4
+OPWA1TMbGVrGlxYR0X+jZbkrg6gNWRU49KCsvCRKtnT3gvLgRXIqbMngGDOvhz0s
+KDBdVR5fyFDKGRS3/YJPouFcZm/QP1N4BDNkw6WfAgMBAAGjZDBiMA4GA1UdDwEB
+/wQEAwIFoDAMBgNVHRMBAf8EAjAAMB8GA1UdIwQYMBaAFM07x27YLu7TbAhbFzHn
+Fm8Ueij9MCEGA1UdEQQaMBiCFmVtYXJnZS5hc2dhcmQuaW50ZXJuYWwwCgYIKoZI
+zj0EAwMDaQAwZgIxAOo6Tip91qXgggAei9TQrKrrxZiwbFS8lgq2e1yc9W1CaBaL
+J5Nb/u3mT/k1a0BUpQIxAImVthA1LG+IMtjpTQHeY3rGY5LE2PW8CqWrb94qmX+x
+DZDl5VAYG0REeZz78ys1OQ==
+-----END CERTIFICATE-----
+ 1 s:O = SMB111 Emarge, CN = Asgard Intermediate CA
+   i:O = SMB111 Emarge, CN = Asgard Root CA
+   a:PKEY: id-ecPublicKey, 384 (bit); sigalg: ecdsa-with-SHA384
+   v:NotBefore: Dec  1 21:08:29 2026 GMT; NotAfter: Nov 30 21:08:29 2029 GMT
+-----BEGIN CERTIFICATE-----
+MIICDTCCAZKgAwIBAgIUdW3nLMcea1EbbqvwmNhcZMAJyH8wCgYIKoZIzj0EAwMw
+MTEWMBQGA1UEChMNU01CMTExIEVtYXJnZTEXMBUGA1UEAxMOQXNnYXJkIFJvb3Qg
+Q0EwHhcNMjYxMjAxMjEwODI5WhcNMjkxMTMwMjEwODI5WjA5MRYwFAYDVQQKEw1T
+TUIxMTEgRW1hcmdlMR8wHQYDVQQDExZBc2dhcmQgSW50ZXJtZWRpYXRlIENBMHYw
+EAYHKoZIzj0CAQYFK4EEACIDYgAEzDeiTu391HcIpW//uy6GcpKpTi1HoiMLn7sD
+3y0nRVhA2mIevdtDYsTl6ALUoHEAejNOZmPgkoDHzwZ+39SsgksCgftsGZT80VV1
+4VQUzMNLyhvuqAvXmFkACekC6rLwo2MwYTAOBgNVHQ8BAf8EBAMCAYYwDwYDVR0T
+AQH/BAUwAwEB/zAdBgNVHQ4EFgQUzTvHbtgu7tNsCFsXMecWbxR6KP0wHwYDVR0j
+BBgwFoAU3t0y7co+HcAQA0xk9AODb7moV14wCgYIKoZIzj0EAwMDaQAwZgIxALu0
+IFq7pFrmdD/lW71+0pmfvPwIRfomkQhAG1yjLijI0TtH6HtLa8Uaf/JeBJq9vAIx
+AL316FK0josM4j9BJwPrOFiSt0nZq/Rl2Kjowd2Emd2CwTn1JYsfb1ocQf0VMaAO
+lA==
+-----END CERTIFICATE-----
+---
+Server certificate
+subject=CN = emarge.asgard.internal
+issuer=O = SMB111 Emarge, CN = Asgard Intermediate CA
+---
+No client certificate CA names sent
+Peer signing digest: SHA256
+Peer signature type: RSA-PSS
+Server Temp Key: X25519, 253 bits
+---
+SSL handshake has read 1766 bytes and written 388 bytes
+Verification: OK
+Verified peername: emarge.asgard.internal
+---
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Server public key is 2048 bit
+Secure Renegotiation IS NOT supported
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+Early data was not sent
+Verify return code: 0 (ok)
+---
+DONE
+---
+Post-Handshake New Session Ticket arrived:
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_128_GCM_SHA256
+    Session-ID: [masqué]
+    Session-ID-ctx: [masqué]
+    Resumption PSK: [masqué]
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 604800 (seconds)
+    TLS session ticket: [masqué]
+
+    Start Time: 1796162629
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+read R BLOCK
+
+$ # contre-preuve : sans la racine Asgard (magasin vide)
+Verify return code: 20 (unable to get local issuer certificate)

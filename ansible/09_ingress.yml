@@ -32,3 +32,10 @@
         wait: true
         wait_timeout: 120
       tags: [never, whoami]
+
+    # Preuve TLS : page provisoire sur emarge.asgard.internal, absente d'une exécution normale.
+    - name: Publier la page de la preuve TLS
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/ingress/preuve-tls.yaml') | from_yaml_all | list }}"
+      tags: [never, preuve_tls]
