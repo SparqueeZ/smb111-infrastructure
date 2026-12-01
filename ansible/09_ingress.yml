@@ -1,0 +1,34 @@
+---
+# Lot 5 — exposition HTTP/HTTPS : Traefik en DaemonSet, ports hôtes 80 et 443 des workers.
+- name: Exposition avec Traefik
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+  tasks:
+    - name: Déployer Traefik
+      kubernetes.core.helm:
+        name: traefik
+        chart_ref: traefik
+        chart_repo_url: https://traefik.github.io/charts
+        chart_version: "{{ traefik_chart_version }}"
+        release_namespace: traefik
+        values: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/ingress/traefik-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 5m
+      tags: [traefik]
+
+    # Test seulement : absent d'une exécution normale.
+    - name: Déployer whoami (test de l'accès externe)
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/ingress/whoami.yaml') | from_yaml_all | list }}"
+        wait: true
+        wait_timeout: 120
+      tags: [never, whoami]

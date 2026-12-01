@@ -1,0 +1,6 @@
+---
+# Zone interne (décision D-06). dns_app_names : group_vars/all/platform.yml.
+# Noms publiés sur l'IP d'administration.
+dns_admin_names:
+  - k8s-api
+dns_ttl: 300

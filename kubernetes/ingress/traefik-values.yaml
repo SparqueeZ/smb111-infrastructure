@@ -1,0 +1,49 @@
+---
+# Valeurs du chart traefik/traefik, appliquées par ansible/09_ingress.yml.
+# DaemonSet sur les workers, ports hôtes 80 et 443 : cibles du load balancer CloudStack.
+deployment:
+  kind: DaemonSet
+nodeSelector:
+  kubernetes.io/os: linux
+# Un seul pod par nœud peut tenir les ports hôtes : pas de surge.
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+    maxSurge: 0
+# Entrée par les ports hôtes : aucun load balancer Kubernetes.
+service:
+  spec:
+    type: ClusterIP
+ports:
+  web:
+    hostPort: 80
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    hostPort: 443
+# Journaux d'accès pour la collecte Loki (lot 8) et EXG TEC 03 (lot 9).
+accessLog:
+  enabled: true
+  format: json
+api:
+  dashboard: false
+global:
+  # Refuse les en-têtes ambigus (X_Auth_User pour X-Auth-User) qui permettraient une usurpation.
+  aliasHeadersStrategy: delete
+  checkNewVersion: false
+  sendAnonymousUsage: false
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+providers:
+  kubernetesCRD:
+    # Noms sans collision entre namespaces.
+    safeNaming: true

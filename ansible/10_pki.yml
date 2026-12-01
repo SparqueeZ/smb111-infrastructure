@@ -1,0 +1,51 @@
+---
+# Lot 5 — PKI interne : cert-manager, puis la chaîne racine, intermédiaire, émetteur asgard-ca.
+- name: PKI interne avec cert-manager
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+  tasks:
+    - name: Déployer cert-manager
+      kubernetes.core.helm:
+        name: cert-manager
+        chart_ref: oci://quay.io/jetstack/charts/cert-manager
+        chart_version: "{{ cert_manager_chart_version }}"
+        release_namespace: cert-manager
+        values: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/security/cert-manager-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 5m
+      tags: [cert_manager]
+
+    - name: Créer la chaîne de certification
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/security/pki.yaml') | from_yaml_all | list }}"
+      tags: [pki]
+
+    - name: Attendre les certificats et l'émetteur
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace | default(omit) }}"
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 120
+      loop:
+        - {kind: Certificate, name: asgard-root-ca, namespace: cert-manager}
+        - {kind: Certificate, name: asgard-intermediate-ca, namespace: cert-manager}
+        - {kind: ClusterIssuer, name: asgard-ca}
+      loop_control:
+        label: "{{ item.kind }}/{{ item.name }}"
+      tags: [pki]

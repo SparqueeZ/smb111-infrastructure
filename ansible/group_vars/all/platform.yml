@@ -12,3 +12,20 @@ platform_namespaces:
 local_path_version: v0.0.37
 local_path_helper_image: docker.io/library/busybox:1.37.0
 local_path_dir: /opt/local-path-provisioner
+
+# Exposition : Traefik (09_ingress.yml).
+traefik_chart_version: 42.4.3
+whoami_image: docker.io/traefik/whoami:v1.11.0
+
+# PKI interne : cert-manager (10_pki.yml).
+cert_manager_chart_version: v1.21.3
+
+# DNS interne (11_dns.yml) : noms publiés sur l'IP applicative (Traefik).
+dns_app_names:
+  - emarge
+  - auth
+  - grafana
+
+# PostgreSQL (13_postgres.yml, décision D-05).
+postgres_image: docker.io/library/postgres:18.7-trixie
+postgres_storage: 10Gi

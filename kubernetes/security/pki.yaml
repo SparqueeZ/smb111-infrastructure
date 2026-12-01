@@ -1,0 +1,81 @@
+---
+# PKI interne Asgard, appliquée par ansible/10_pki.yml.
+# Chaîne : amorçage auto-signé -> Asgard Root CA -> Asgard Intermediate CA -> certificats des services.
+# Les clés privées restent dans les Secrets du namespace cert-manager.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: asgard-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: asgard-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: Asgard Root CA
+  subject:
+    organizations: [SMB111 Emarge]
+  secretName: asgard-root-ca
+  # 10 ans. La racine est installée sur les postes : sa clé ne change pas au renouvellement.
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Never
+  usages: [cert sign, crl sign, digital signature]
+  # La racine ne peut signer que pour asgard.internal : elle est installée sur des postes personnels.
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains: [asgard.internal]
+    excluded:
+      ipRanges: ["0.0.0.0/0", "::/0"]
+  issuerRef:
+    name: asgard-bootstrap
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: asgard-root
+spec:
+  ca:
+    secretName: asgard-root-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: asgard-intermediate-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: Asgard Intermediate CA
+  subject:
+    organizations: [SMB111 Emarge]
+  secretName: asgard-intermediate-ca
+  # 3 ans.
+  duration: 26280h
+  renewBefore: 4380h
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Never
+  usages: [cert sign, crl sign, digital signature]
+  issuerRef:
+    name: asgard-root
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: asgard-ca
+spec:
+  ca:
+    secretName: asgard-intermediate-ca

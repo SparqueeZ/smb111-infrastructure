@@ -1,0 +1,65 @@
+---
+# Lot 5 — DNS interne : dnsmasq sur Odin pour la zone asgard.internal (décision D-06).
+- name: DNS interne
+  hosts: control_plane
+  become: true
+  roles:
+    - dns
+
+# Les nœuds n'utilisent pas dnsmasq comme résolveur : /etc/hosts suffit pour les noms publiés
+# (le hairpin vers l'IP applicative fonctionne, vérifié le 01/12/2026).
+- name: Noms publics sur les nœuds
+  hosts: k8s
+  become: true
+  tasks:
+    - name: Déclarer les noms publics dans /etc/hosts
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} ASGARD noms publics — géré par Ansible"
+        block: |
+          {% for name in dns_app_names %}
+          {{ asgard_app_ip }} {{ name }}.{{ asgard_domain }}
+          {% endfor %}
+
+# Les pods : CoreDNS transmet la zone interne à dnsmasq.
+- name: Résolution de la zone interne dans le cluster
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    coredns_begin: "# BEGIN ASGARD"
+    coredns_end: "# END ASGARD"
+    coredns_block: |-
+      {{ coredns_begin }}
+      {{ asgard_domain }}:53 {
+          errors
+          cache 30
+          forward . {{ node_ip }}
+      }
+      {{ coredns_end }}
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Lire la configuration de CoreDNS
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        name: coredns
+        namespace: kube-system
+      register: coredns_cm
+
+    - name: Ajouter la zone interne à CoreDNS
+      kubernetes.core.k8s:
+        state: patched
+        kind: ConfigMap
+        name: coredns
+        namespace: kube-system
+        definition:
+          data:
+            Corefile: |
+              {{ coredns_cm.resources[0].data.Corefile
+                 | regex_replace('(?s)\n*' ~ coredns_begin ~ '.*?' ~ coredns_end ~ '\n*', '\n')
+                 | trim }}
+              {{ coredns_block }}

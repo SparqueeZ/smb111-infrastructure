@@ -8,6 +8,9 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-02 | Poste de contrôle Ansible : WSL2 Ubuntu 24.04 | 10/11/2026 | adoptée |
 | D-03 | Kubernetes 1.37 (v1.37.2), runtime containerd 2.2 | 10/11/2026 | adoptée |
 | D-04 | CNI : Calico v3.33.0, VXLAN, BGP désactivé, MTU des pods 1400 | 11/11/2026 | adoptée |
+| D-05 | PostgreSQL : StatefulSet unique, volume local-path, sauvegardes pg_dump | 01/12/2026 | adoptée |
+| D-06 | DNS interne : dnsmasq sur Odin, zone `asgard.internal` | 01/12/2026 | adoptée |
+| D-07 | Versions des composants de plateforme et compatibilité Kubernetes 1.37 | 01/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -81,3 +84,53 @@ Valeurs inscrites dans `ansible/group_vars/all/main.yml` (`calico_version`, `k8s
 - Le trafic VXLAN (UDP 4789) doit rester autorisé entre les nœuds du tier : à conserver dans l'ACL Heimdall (lot 5).
 - `natOutgoing` activé : les pods sortent vers Internet avec l'adresse du nœud.
 - Le test de fumée réseau du lot 4 valide le MTU avec une réponse de plus de 1500 octets.
+
+## D-05 — PostgreSQL
+
+**Décision.** Un **StatefulSet PostgreSQL unique** dans le namespace `data`, sur un volume `local-path`, partagé par Émarge et Keycloak : une base et un compte par application, mots de passe distincts issus d'Ansible Vault. Sauvegardes logiques quotidiennes par `pg_dump` (lot 9). Décision validée par Baptiste.
+
+**Alternatives.**
+
+| Solution | Avis |
+|---|---|
+| CloudNativePG, deux instances | Option conservée si le temps le permet : bascule automatique, mais un opérateur de plus à exploiter |
+| Longhorn | Écartée : complexité du stockage répliqué sur deux workers |
+| Garage (stockage objet) | Écartée : complexité, sans besoin identifié |
+
+**Raisons.** Le planning laisse peu de temps (lots 5 à 7 dus du 11 au 16 décembre) et la persistance se démontre avec un seul pod.
+
+**Limites acceptées.**
+- **Point de défaillance unique** : la panne du pod coupe Émarge et Keycloak le temps de sa recréation.
+- **Volume lié à un nœud** : si ce worker est perdu, le pod ne peut pas démarrer ailleurs. Il faut restaurer la dernière sauvegarde.
+- **Perte de données possible jusqu'à 24 h** (intervalle des sauvegardes quotidiennes).
+- **`reclaimPolicy: Delete`** : supprimer le PVC supprime les données.
+- La bascule en moins de 60 s sans perte, prévue dans les documents d'octobre, n'est pas fournie par cette architecture.
+
+## D-06 — DNS interne
+
+**Décision.** **dnsmasq sur Odin** (10.35.10.10) sert la zone `asgard.internal`, publiée en 53/udp sur l'IP d'administration. Les noms `emarge`, `auth` et `grafana` pointent vers l'IP applicative.
+
+**Contexte.** La demande d'une zone à l'administrateur du lab, prévue en premier, **n'a pas été faite**. Elle ferait dépendre le planning d'une réponse extérieure. Si une zone est fournie plus tard, la bascule se limite aux enregistrements et à la configuration des postes.
+
+**Raisons.** Solution entièrement gérée par Ansible, sans dépendance extérieure.
+
+**Limites acceptées.**
+- Odin devient un point de défaillance unique pour la résolution de la zone.
+- Le port 53/udp n'est joignable qu'à travers le VPN, y compris en soutenance (constat du lot 2).
+- Chaque poste a besoin d'une règle NRPT pour `.asgard.internal` (tâche dédiée).
+
+## D-07 — Composants de plateforme et compatibilité Kubernetes 1.37
+
+Vérification prévue par D-03, au fur et à mesure des déploiements.
+
+| Composant | Version | Constat du 01/12/2026 |
+|---|---|---|
+| Traefik | chart 42.4.3 (v3.7.20) | contrainte du chart : Kubernetes 1.30 ou plus ; fonctionne |
+| cert-manager | v1.21.3 | page de support : Kubernetes **1.33 à 1.36** ; la 1.37 n'y figure pas. Fonctionne (chaîne et certificats émis). La 1.22 est en alpha |
+| local-path-provisioner | v0.0.37 | fonctionne |
+| PostgreSQL | 18.7 | indépendant de la version de Kubernetes |
+| kube-prometheus-stack, Keycloak | | à relever au déploiement (lots 6 et 8) |
+
+**Décision.** Garder Kubernetes 1.37 et cert-manager 1.21.3. Revoir cert-manager à la publication de la 1.22.
+
+**Alternative écartée.** Traefik chart 43.0.0 (v3.8.0), publié le 24/11/2026 : version trop récente.

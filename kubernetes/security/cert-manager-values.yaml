@@ -1,0 +1,6 @@
+---
+# Valeurs du chart cert-manager, appliquées par ansible/10_pki.yml.
+crds:
+  enabled: true
+  # Une désinstallation du chart ne supprime pas les CRD (donc les certificats).
+  keep: true

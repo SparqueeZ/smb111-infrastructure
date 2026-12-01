@@ -1,0 +1,21 @@
+# Géré par Ansible (rôle dns). Décision D-06.
+# Écoute sur l'adresse privée du nœud : 127.0.0.53 reste à systemd-resolved.
+listen-address={{ node_ip }}
+bind-dynamic
+no-dhcp-interface=*
+
+# Serveur de la seule zone interne : aucune redirection vers Internet (pas de résolveur ouvert).
+no-resolv
+no-hosts
+no-poll
+local=/{{ asgard_domain }}/
+local-ttl={{ dns_ttl }}
+domain-needed
+bogus-priv
+
+{% for name in dns_app_names %}
+host-record={{ name }}.{{ asgard_domain }},{{ asgard_app_ip }}
+{% endfor %}
+{% for name in dns_admin_names %}
+host-record={{ name }}.{{ asgard_domain }},{{ asgard_admin_ip }}
+{% endfor %}

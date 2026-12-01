@@ -20,3 +20,18 @@
 
 - name: Services de plateforme
   ansible.builtin.import_playbook: 08_platform.yml
+
+- name: Exposition Traefik
+  ansible.builtin.import_playbook: 09_ingress.yml
+
+- name: PKI interne
+  ansible.builtin.import_playbook: 10_pki.yml
+
+- name: DNS interne
+  ansible.builtin.import_playbook: 11_dns.yml
+
+- name: Secrets Kubernetes
+  ansible.builtin.import_playbook: 12_secrets.yml
+
+- name: PostgreSQL
+  ansible.builtin.import_playbook: 13_postgres.yml

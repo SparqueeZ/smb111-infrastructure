@@ -1,0 +1,42 @@
+---
+# Lot 5 — PostgreSQL unique dans le namespace data (décision D-05), puis bases et comptes.
+- name: PostgreSQL
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_exec:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Déployer PostgreSQL
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/data/postgres.yaml') | from_yaml_all | list }}"
+      tags: [postgres]
+
+    - name: Attendre que PostgreSQL soit prêt
+      kubernetes.core.k8s_info:
+        kind: Pod
+        name: postgres-0
+        namespace: data
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 300
+      tags: [postgres]
+
+    - name: Créer les bases et les comptes applicatifs
+      kubernetes.core.k8s_exec:
+        namespace: data
+        pod: postgres-0
+        container: postgres
+        command: bash /scripts/create-apps.sh
+      register: postgres_apps
+      changed_when: "'CREATED' in postgres_apps.stdout"
+      tags: [databases]

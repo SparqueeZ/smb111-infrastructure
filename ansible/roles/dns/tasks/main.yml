@@ -1,0 +1,44 @@
+---
+# Configuration déposée avant le paquet : sans elle, dnsmasq démarre sur toutes les adresses
+# et entre en conflit avec systemd-resolved (127.0.0.53).
+- name: Créer le répertoire de configuration
+  ansible.builtin.file:
+    path: /etc/dnsmasq.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Déposer la zone interne
+  ansible.builtin.template:
+    src: asgard.conf.j2
+    dest: /etc/dnsmasq.d/asgard.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Redémarrer dnsmasq
+
+- name: Installer dnsmasq
+  ansible.builtin.apt:
+    name: dnsmasq
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Le système garde son résolveur actuel (systemd-resolved) : dnsmasq ne le remplace pas.
+- name: Empêcher dnsmasq de s'inscrire comme résolveur du système
+  ansible.builtin.lineinfile:
+    path: /etc/default/dnsmasq
+    regexp: "^#?DNSMASQ_EXCEPT="
+    line: 'DNSMASQ_EXCEPT="lo"'
+  notify: Redémarrer dnsmasq
+
+- name: Vérifier la syntaxe de la configuration
+  ansible.builtin.command: dnsmasq --test
+  changed_when: false
+
+- name: Activer et démarrer dnsmasq
+  ansible.builtin.systemd_service:
+    name: dnsmasq
+    enabled: true
+    state: started
