@@ -110,3 +110,32 @@ terraform output
 - Les clés d'hôte SSH des VM changent : `ssh-keygen -R <adresse>` avant de se reconnecter.
 - Les VM sont purgées à la destruction (`expunge = true`). Sans cela, leurs IP fixes resteraient réservées et bloqueraient le `apply`.
 - Les IP publiques peuvent changer (elles sont restées identiques le 10/11/2026) : mettre à jour l'inventaire Ansible, la règle NRPT des postes et les `certSANs` de l'API.
+
+## 9. ACL Heimdall
+
+L'ACL `heimdall` filtre ce qui entre dans le tier et ce qui en sort ([architecture-cible.md](../architecture/architecture-cible.md) §7, décision D-08). La variable `heimdall_attached` (vrai par défaut) l'attache au tier ; faux revient à `default_allow`.
+
+**Une seule plage d'adresses par règle.** Le routeur CloudStack place mal les règles à plusieurs plages : un refus peut passer avant une autorisation. Le 02/12/2026, une première version a coupé SSH depuis le VPN.
+
+Première attache, ou attache après un retour arrière, depuis le VPN, clés chargées :
+
+```powershell
+.\scripts\backup-tfstate.ps1
+.\scripts\attach-heimdall.ps1
+```
+
+Le script teste 22, 6443, 80, 443 et 53/udp avant et après l'attachement, et revient seul à `default_allow` si l'un d'eux échoue.
+
+Retour arrière manuel (il passe par l'API CloudStack, que l'ACL ne filtre pas) :
+
+```powershell
+terraform apply -var heimdall_attached=false
+```
+
+Pour modifier les règles : les retirer et les recréer d'un bloc, ACL détachée de préférence. Guillemets obligatoires sous PowerShell, à cause du point :
+
+```powershell
+terraform plan "-replace=cloudstack_network_acl_rule.heimdall" -out heimdall-regles.tfplan
+```
+
+Après un `terraform destroy` puis `apply`, l'ACL est recréée et attachée d'emblée, sans les tests du script : vérifier les accès à la main.

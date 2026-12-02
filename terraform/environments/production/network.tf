@@ -19,7 +19,10 @@ resource "cloudstack_network" "asgard" {
   gateway          = var.tier_gateway
   network_offering = var.tier_network_offering
   vpc_id           = cloudstack_vpc.asgard.id
-  acl_id           = var.tier_acl_id
+  acl_id           = var.heimdall_attached ? cloudstack_network_acl.heimdall.id : var.tier_acl_id
   zone             = var.zone
   project          = var.project
+
+  # Les règles existent avant que l'ACL soit attachée : sinon tout serait refusé entre-temps.
+  depends_on = [cloudstack_network_acl_rule.heimdall]
 }

@@ -135,19 +135,25 @@ Domaine interne : `asgard.internal`. Il est servi par dnsmasq sur Odin, sauf si 
 |---|---|
 | Asgard | Le tier et le domaine interne |
 | Bifrost | Le routeur virtuel du VPC (passerelle 10.35.10.1) |
-| Heimdall | L'ACL réseau du tier, qui remplacera `default_allow` au lot 5 |
+| Heimdall | L'ACL réseau du tier, en place depuis le 02/12/2026 (remplace `default_allow`) |
 | Odin, Thor, Tyr | Les trois nœuds |
 | Mimir | Le volume de sauvegarde (pg_dump, instantanés etcd) |
 
-### ACL Heimdall (cible, lot 5)
+### ACL Heimdall (en place depuis le 02/12/2026)
+
+Définie dans `terraform/environments/production/heimdall.tf`, attachée au tier par `scripts/attach-heimdall.ps1` (décision D-08).
 
 | Sens | Ports | Source ou destination |
 |---|---|---|
-| Entrée | 22, 80, 443/tcp | 100.64.0.0/10, 10.0.40.0/23 |
-| Entrée | 6443/tcp, 53/udp | 100.64.0.0/10 |
-| Sortie | limitée au nécessaire (apt, registres d'images, NTP, DNS) | à préciser dans la matrice des flux (lot 10) |
+| Entrée | 22, 80, 443/tcp | 100.64.0.0/10 (VPN), 10.0.40.0/23 (école) |
+| Entrée | 80, 443/tcp | 10.35.10.0/24 : le routeur, qui relaie le load balancer |
+| Entrée | 6443/tcp, 53/udp | 100.64.0.0/10 seulement |
+| Entrée | tout le reste | refusé (DROP final du routeur) |
+| Sortie | 80, 443/tcp ; 123/udp | Internet : dépôts apt, registres d'images, NTP |
+| Sortie | 53/udp et tcp | 10.0.50.1 (DNS du lab) |
+| Sortie | tout le reste | refusé (règle 910) |
 
-Jusqu'au cluster fonctionnel, l'ACL `default_allow` reste en place pour ne pas se bloquer.
+Les échanges entre nœuds (VXLAN, kubelet, etcd) restent dans le tier : l'ACL ne les voit pas. La matrice des flux détaillée est au lot 10.
 
 ## 8. Hypothèses et points ouverts
 

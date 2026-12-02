@@ -73,9 +73,33 @@ variable "tier_network_offering" {
 }
 
 variable "tier_acl_id" {
-  description = "ID de l'ACL réseau du tier. default_allow (ACL globale du lab) jusqu'au lot 5, puis Heimdall."
+  description = "ACL de repli du tier : default_allow (ACL globale du lab), utilisée si heimdall_attached vaut false."
   type        = string
   default     = "327b07b9-ced3-11f1-bc2c-bc2411fa02b7"
+}
+
+variable "heimdall_attached" {
+  description = "Attache l'ACL Heimdall au tier. false : le tier garde tier_acl_id (default_allow), à utiliser pour un retour arrière (scripts/attach-heimdall.ps1)."
+  type        = bool
+  default     = true
+}
+
+variable "vpn_cidr" {
+  description = "Réseau du VPN NetBird."
+  type        = string
+  default     = "100.64.0.0/10"
+}
+
+variable "school_cidr" {
+  description = "Réseau de l'école (Wi-Fi élèves, soutenance)."
+  type        = string
+  default     = "10.0.40.0/23"
+}
+
+variable "dns_egress_cidrs" {
+  description = "Serveurs DNS joints par les nœuds hors du tier (le routeur 10.35.10.1 n'est pas filtré par cette règle)."
+  type        = list(string)
+  default     = ["10.0.50.1/32"]
 }
 
 # --- Machines virtuelles ----------------------------------------------------

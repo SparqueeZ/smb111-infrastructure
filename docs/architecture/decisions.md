@@ -11,6 +11,7 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-05 | PostgreSQL : StatefulSet unique, volume local-path, sauvegardes pg_dump | 01/12/2026 | adoptée |
 | D-06 | DNS interne : dnsmasq sur Odin, zone `asgard.internal` | 01/12/2026 | adoptée |
 | D-07 | Versions des composants de plateforme et compatibilité Kubernetes 1.37 | 01/12/2026 | adoptée |
+| D-08 | ACL Heimdall : entrées et sorties du tier limitées, une plage par règle | 02/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -134,3 +135,25 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 **Décision.** Garder Kubernetes 1.37 et cert-manager 1.21.3. Revoir cert-manager à la publication de la 1.22.
 
 **Alternative écartée.** Traefik chart 43.0.0 (v3.8.0), publié le 24/11/2026 : version trop récente.
+
+## D-08 — ACL Heimdall
+
+**Décision.** L'ACL `default_allow` du lab est remplacée par une ACL propre au tier, gérée par Terraform : entrées limitées au VPN et au réseau de l'école, API Kubernetes et DNS au VPN seul, sorties limitées à HTTP, HTTPS, NTP et au DNS du lab. Détail : [architecture-cible.md](architecture-cible.md) §7.
+
+**Constats qui ont fixé les règles.**
+- Les sources vues par les nœuds sont les vraies adresses des postes (100.126.x.x par le VPN, 10.0.40.x depuis l'école) : NetBird ne les masque pas.
+- Le routeur CloudStack 4.22.1.1 compte une ligne par règle pour placer la suivante, alors qu'une règle à plusieurs plages en produit plusieurs (`CsNetfilter.py`). Un premier essai, le 02/12/2026 vers minuit, a placé le refus d'entrée avant l'autorisation SSH du VPN : connexions nouvelles coupées, retour arrière en deux minutes. Règle retenue : une plage par règle, pas de refus explicite en entrée.
+
+**Vérification du 02/12/2026 (17:49).**
+
+| Contrôle | Résultat |
+|---|---|
+| Depuis le VPN | 22 et 6443 (administration), 80 et 443 (application), 53/udp répondent ; 2379, 5432, 8080, 9100, 10250, 30000 fermés |
+| Nœuds | apt, NTP, DNS du lab, registre `registry.k8s.io` : OK |
+| Pods | résolution interne et publique, tirage d'image, HTTPS vers `emarge.asgard.internal` : OK |
+| Témoin | Odin vers 10.0.50.31:22, ouvert avant, refusé après : l'ACL filtre bien |
+
+**Limites.**
+- Le scan de ports seul ne prouve rien : seuls les ports redirigés répondaient déjà, et le lab bloque lui-même plusieurs sorties (22, 53 et 853 vers Internet).
+- Non vérifié : le filtrage par source de 80 et 443. Le load balancer tourne sur le routeur et l'ACL pourrait ne pas s'y appliquer. Aucun poste hors des plages autorisées n'a pu tester.
+- L'accès depuis le réseau de l'école (10.0.40.0/23) n'a pas été retesté après l'attachement.
