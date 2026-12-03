@@ -1,0 +1,284 @@
+---
+# Lot 6 — realm asgard : groupes, clients OIDC, comptes de démonstration, administrateurs
+# nominatifs (décision D-09). Rejouable : recrée tout sur un Keycloak vide (tâche « Rendre le
+# realm reproductible »). Les modules middleware_automation.keycloak s'exécutent sur Odin, qui
+# fait confiance à la racine Asgard (14_keycloak.yml).
+#
+# Authentification : client de service « ansible » du realm master (client_credentials).
+# Au premier passage il n'existe pas encore : le compte d'amorçage le crée, puis n'est plus utilisé
+# et finit désactivé (tag protect_admin).
+
+- name: Client de service Ansible
+  hosts: control_plane
+  gather_facts: false
+  vars:
+    keycloak_token_url: "{{ keycloak_url }}/realms/master/protocol/openid-connect/token"
+  tasks:
+    - name: Tester le client de service ansible
+      ansible.builtin.uri:
+        url: "{{ keycloak_token_url }}"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          grant_type: client_credentials
+          client_id: "{{ keycloak_ansible_client }}"
+          client_secret: "{{ vault_keycloak_ansible_client_secret }}"
+        status_code: [200, 400, 401]
+      register: keycloak_ansible_probe
+      no_log: true
+      tags: [always]
+
+    - name: Tester le jeton du client de service sur l'API d'administration
+      ansible.builtin.uri:
+        url: "{{ keycloak_url }}/admin/realms/master"
+        headers:
+          Authorization: "Bearer {{ keycloak_ansible_probe.json.access_token }}"
+        status_code: [200, 401, 403]
+      register: keycloak_ansible_admin_probe
+      when: keycloak_ansible_probe.status == 200
+      no_log: true
+      tags: [always]
+
+    - name: Créer ou corriger le client de service avec le compte d'amorçage
+      when: keycloak_ansible_admin_probe.status | default(0) != 200
+      tags: [always]
+      block:
+        - name: Obtenir un jeton du compte d'amorçage
+          ansible.builtin.uri:
+            url: "{{ keycloak_token_url }}"
+            method: POST
+            body_format: form-urlencoded
+            body:
+              grant_type: password
+              client_id: admin-cli
+              username: "{{ keycloak_bootstrap_admin }}"
+              password: "{{ vault_keycloak_admin_password }}"
+          register: keycloak_bootstrap_token
+          no_log: true
+
+        - name: Créer le client de service ansible (realm master)
+          middleware_automation.keycloak.keycloak_client:
+            auth_keycloak_url: "{{ keycloak_url }}"
+            token: "{{ keycloak_bootstrap_token.json.access_token }}"
+            realm: master
+            client_id: "{{ keycloak_ansible_client }}"
+            name: Ansible (playbooks du lot 6)
+            description: Compte de service des playbooks. Secret dans le vault.
+            public_client: false
+            secret: "{{ vault_keycloak_ansible_client_secret }}"
+            service_accounts_enabled: true
+            standard_flow_enabled: false
+            direct_access_grants_enabled: false
+            implicit_flow_enabled: false
+            # Keycloak 26.8 n'accepte sur l'API d'administration que les jetons qui portent le
+            # scope kc-admin-api (audience = URL de l'API). admin-cli l'a d'office ; un client
+            # de service doit le recevoir explicitement, sinon : HTTP 401.
+            default_client_scopes: [basic, roles, web-origins, acr, profile, email, service_account, kc-admin-api]
+            client_scopes_behavior: idempotent
+          no_log: true
+
+        - name: Donner le rôle admin du realm master au compte de service
+          middleware_automation.keycloak.keycloak_user_rolemapping:
+            auth_keycloak_url: "{{ keycloak_url }}"
+            token: "{{ keycloak_bootstrap_token.json.access_token }}"
+            realm: master
+            service_account_user_client_id: "{{ keycloak_ansible_client }}"
+            roles:
+              - name: admin
+          no_log: true
+
+- name: Realm asgard
+  hosts: control_plane
+  gather_facts: false
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak:
+      auth_keycloak_url: "{{ keycloak_url }}"
+      auth_realm: master
+      auth_client_id: "{{ keycloak_ansible_client }}"
+      auth_client_secret: "{{ vault_keycloak_ansible_client_secret }}"
+  tasks:
+    - name: Créer le realm asgard
+      middleware_automation.keycloak.keycloak_realm:
+        id: "{{ keycloak_realm }}"
+        realm: "{{ keycloak_realm }}"
+        enabled: true
+        display_name: Asgard — SMB111 Émarge
+        ssl_required: external
+        registration_allowed: false
+        # Pas de serveur SMTP : la réinitialisation par courriel est impossible.
+        reset_password_allowed: false
+        remember_me: false
+        login_with_email_allowed: true
+        duplicate_emails_allowed: false
+        internationalization_enabled: true
+        supported_locales: [fr, en]
+        default_locale: fr
+        password_policy: length(12) and notUsername and notEmail
+        brute_force_protected: true
+        failure_factor: 5
+        permanent_lockout: false
+        access_token_lifespan: 300
+        # Valeurs par défaut que Keycloak écrit à la première mise à jour d'un realm neuf :
+        # déclarées pour que le deuxième passage après une reconstruction donne changed=0.
+        client_session_idle_timeout: 0
+        client_session_max_lifespan: 0
+        client_offline_session_idle_timeout: 0
+        client_offline_session_max_lifespan: 0
+        attributes:
+          scimApiEnabled: "false"
+        # Journal des connexions et des actions d'administration (EXG TEC 03), 30 jours.
+        events_enabled: true
+        events_expiration: 2592000
+        enabled_event_types: [LOGIN, LOGIN_ERROR, LOGOUT, CODE_TO_TOKEN, CODE_TO_TOKEN_ERROR, UPDATE_PASSWORD]
+        admin_events_enabled: true
+        admin_events_details_enabled: false
+      tags: [realm]
+
+    - name: Créer les groupes
+      middleware_automation.keycloak.keycloak_group:
+        realm: "{{ keycloak_realm }}"
+        name: "{{ item }}"
+        state: present
+      loop: "{{ keycloak_groups }}"
+      tags: [groups]
+
+    - name: Créer les clients OIDC
+      middleware_automation.keycloak.keycloak_client:
+        realm: "{{ keycloak_realm }}"
+        client_id: "{{ item.client_id }}"
+        name: "{{ item.name }}"
+        enabled: true
+        protocol: openid-connect
+        public_client: "{{ item.public_client }}"
+        secret: "{{ omit if item.public_client else vault_keycloak_client_secrets[item.client_id] }}"
+        standard_flow_enabled: true
+        direct_access_grants_enabled: false
+        implicit_flow_enabled: false
+        service_accounts_enabled: false
+        redirect_uris: "{{ item.redirect_uris }}"
+        web_origins: "{{ item.web_origins }}"
+        attributes:
+          pkce.code.challenge.method: S256
+          post.logout.redirect.uris: "+"
+        # Groupes de l'utilisateur dans les jetons (noms courts, sans le chemin /).
+        protocol_mappers:
+          - name: groups
+            protocol: openid-connect
+            protocolMapper: oidc-group-membership-mapper
+            config:
+              claim.name: groups
+              full.path: "false"
+              id.token.claim: "true"
+              access.token.claim: "true"
+              userinfo.token.claim: "true"
+              introspection.token.claim: "true"
+      loop: "{{ keycloak_clients }}"
+      loop_control:
+        label: "{{ item.client_id }}"
+      no_log: true
+      tags: [clients]
+
+    - name: Créer les comptes de démonstration
+      middleware_automation.keycloak.keycloak_user:
+        realm: "{{ keycloak_realm }}"
+        username: "{{ item.username }}"
+        first_name: "{{ item.first_name }}"
+        last_name: "{{ item.last_name }}"
+        email: "{{ item.username }}@{{ asgard_domain }}"
+        email_verified: true
+        enabled: true
+        credentials:
+          - type: password
+            value: "{{ vault_keycloak_demo_passwords[item.username] }}"
+            temporary: false
+        groups: "{{ item.groups | map('community.general.dict_kv', 'name') | list }}"
+        state: present
+      loop: "{{ keycloak_demo_users }}"
+      loop_control:
+        label: "{{ item.username }}"
+      no_log: true
+      tags: [users]
+
+- name: Administrateurs du realm master
+  hosts: control_plane
+  gather_facts: false
+  module_defaults:
+    group/middleware_automation.keycloak.keycloak:
+      auth_keycloak_url: "{{ keycloak_url }}"
+      auth_realm: master
+      auth_client_id: "{{ keycloak_ansible_client }}"
+      auth_client_secret: "{{ vault_keycloak_ansible_client_secret }}"
+  tasks:
+    # Mot de passe initial temporaire : chacun choisit le sien à la première connexion.
+    # Le module ne réécrit pas le mot de passe d'un compte existant si rien d'autre ne change.
+    - name: Créer les administrateurs nominatifs
+      middleware_automation.keycloak.keycloak_user:
+        realm: master
+        username: "{{ item.username }}"
+        first_name: "{{ item.first_name }}"
+        last_name: "{{ item.last_name }}"
+        email: "{{ item.username }}@{{ asgard_domain }}"
+        email_verified: true
+        enabled: true
+        credentials:
+          - type: password
+            value: "{{ vault_keycloak_admins_initial_passwords[item.username] }}"
+            temporary: true
+        state: present
+      loop: "{{ keycloak_admins }}"
+      loop_control:
+        label: "{{ item.username }}"
+      no_log: true
+      tags: [admins, protect_admin]
+
+    - name: Donner le rôle admin du realm master aux administrateurs nominatifs
+      middleware_automation.keycloak.keycloak_user_rolemapping:
+        realm: master
+        target_username: "{{ item.username }}"
+        roles:
+          - name: admin
+      loop: "{{ keycloak_admins }}"
+      loop_control:
+        label: "{{ item.username }}"
+      tags: [admins, protect_admin]
+
+    # Le compte d'amorçage (KC_BOOTSTRAP_ADMIN_*) n'est plus utile : désactivé, pas supprimé,
+    # pour que Keycloak ne le recrée pas au redémarrage.
+    - name: Désactiver le compte d'amorçage
+      middleware_automation.keycloak.keycloak_user:
+        realm: master
+        username: "{{ keycloak_bootstrap_admin }}"
+        enabled: false
+        state: present
+      tags: [protect_admin]
+
+- name: Vérifications du realm
+  hosts: control_plane
+  gather_facts: false
+  tags: [check]
+  tasks:
+    - name: Se connecter avec chaque compte de démonstration (client kubernetes, PKCE)
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../scripts/verifier-oidc.py {{ item.username }} --issuer {{ k8s_oidc_issuer }} --client {{ k8s_oidc_client_id }}"
+        executable: python3
+      environment:
+        KC_PASSWORD: "{{ vault_keycloak_demo_passwords[item.username] }}"
+      register: keycloak_logins
+      changed_when: false
+      loop: "{{ keycloak_demo_users }}"
+      loop_control:
+        label: "{{ item.username }}"
+
+    - name: Contrôler l'émetteur, l'audience et les groupes de chaque jeton
+      ansible.builtin.assert:
+        that:
+          - claims.iss == k8s_oidc_issuer
+          - claims.aud == k8s_oidc_client_id
+          - claims.preferred_username == item.item.username
+          - claims.groups | sort == item.item.groups | sort
+        quiet: true
+      vars:
+        claims: "{{ item.stdout | from_json }}"
+      loop: "{{ keycloak_logins.results }}"
+      loop_control:
+        label: "{{ item.item.username }} : {{ (item.stdout | from_json).groups }}"

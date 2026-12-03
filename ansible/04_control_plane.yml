@@ -7,6 +7,28 @@
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
   tasks:
+    # Lot 6 : l'apiserver démarre avec --authentication-config (D-10) ; le fichier doit
+    # exister avant kubeadm init. Même modèle que 16_oidc_kubernetes.yml.
+    - name: Créer le répertoire de la configuration d'authentification
+      ansible.builtin.file:
+        path: "{{ k8s_authn_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: k8s_oidc_enabled | default(false)
+      tags: [kubeadm, oidc]
+
+    - name: Déposer la configuration d'authentification OIDC de l'apiserver
+      ansible.builtin.template:
+        src: authentication-config.yaml.j2
+        dest: "{{ k8s_authn_config_dir }}/authentication-config.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      when: k8s_oidc_enabled | default(false)
+      tags: [kubeadm, oidc]
+
     - name: Déposer la configuration kubeadm
       ansible.builtin.template:
         src: kubeadm-config.yaml.j2

@@ -10,3 +10,6 @@ collections:
   # 6.6.0 : compatibilité Helm v4 (helm v4.3.1 sur Odin et sur les postes).
   - name: kubernetes.core
     version: ">=6.6.0"
+  # Modules keycloak_* (lot 6) : sortis de community.general à sa version 14 (décision D-09).
+  - name: middleware_automation.keycloak
+    version: ">=3.1.3"
