@@ -29,3 +29,100 @@ dns_app_names:
 # PostgreSQL (13_postgres.yml, décision D-05).
 postgres_image: docker.io/library/postgres:18.7-trixie
 postgres_storage: 10Gi
+
+# Lot 6 — identités : Keycloak (14_keycloak.yml, décision D-09).
+keycloak_image: quay.io/keycloak/keycloak:26.8.2
+keycloak_hostname: "auth.{{ asgard_domain }}"
+keycloak_url: "https://{{ keycloak_hostname }}"
+# Le realm master sert à l administration ; les utilisateurs du projet sont dans asgard.
+keycloak_realm: asgard
+keycloak_bootstrap_admin: admin
+keycloak_ansible_client: ansible
+
+# Realm asgard (15_realm.yml).
+keycloak_groups:
+  - emarge-apprenants
+  - emarge-formateurs
+  - emarge-gestionnaires
+  - k8s-admins
+  - k8s-lecteurs
+
+# Comptes de démonstration : mots de passe dans vault_keycloak_demo_passwords.
+keycloak_demo_users:
+  - username: demo-admin
+    first_name: Démo
+    last_name: Administrateur
+    groups: [k8s-admins, emarge-gestionnaires]
+  - username: demo-lecteur
+    first_name: Démo
+    last_name: Lecteur
+    groups: [k8s-lecteurs]
+  - username: demo-gestionnaire
+    first_name: Démo
+    last_name: Gestionnaire
+    groups: [emarge-gestionnaires]
+  - username: demo-formateur
+    first_name: Démo
+    last_name: Formateur
+    groups: [emarge-formateurs]
+  - username: demo-apprenant
+    first_name: Démo
+    last_name: Apprenant
+    groups: [emarge-apprenants]
+
+# Clients OIDC. kubernetes est public (kubelogin, PKCE) ; emarge et grafana sont
+# confidentiels (secrets dans vault_keycloak_client_secrets).
+keycloak_clients:
+  - client_id: kubernetes
+    name: Kubernetes (kubelogin)
+    public_client: true
+    redirect_uris:
+      - http://localhost:8000
+      - http://localhost:18000
+    web_origins: []
+  - client_id: emarge
+    name: Émarge
+    public_client: false
+    redirect_uris:
+      - "https://emarge.{{ asgard_domain }}/*"
+    web_origins:
+      - "https://emarge.{{ asgard_domain }}"
+  - client_id: grafana
+    name: Grafana
+    public_client: false
+    redirect_uris:
+      - "https://grafana.{{ asgard_domain }}/login/generic_oauth"
+    web_origins:
+      - "https://grafana.{{ asgard_domain }}"
+
+# Administrateurs nominatifs du realm master (tâche « Protéger le compte
+# d administration ») : mot de passe initial dans vault_keycloak_admins_initial_passwords.
+keycloak_admins:
+  - username: baptiste.dijoux
+    first_name: Baptiste
+    last_name: Dijoux
+  - username: hugo.weymiens
+    first_name: Hugo
+    last_name: Weymiens
+  - username: nicolas.bazin
+    first_name: Nicolas
+    last_name: Bazin
+  - username: romain.petit
+    first_name: Romain
+    last_name: Petit
+
+# Authentification Kubernetes par Keycloak (16_oidc_kubernetes.yml, décision D-10).
+# Vrai : l'apiserver reçoit --authentication-config (kubeadm-config.yaml.j2, 04 et 16).
+k8s_oidc_enabled: true
+k8s_oidc_client_id: kubernetes
+k8s_oidc_issuer: "{{ keycloak_url }}/realms/{{ keycloak_realm }}"
+# Préfixe des noms et groupes OIDC : évite toute confusion avec system: ou un compte local.
+k8s_oidc_prefix: "oidc:"
+k8s_authn_config_dir: /etc/kubernetes/authn
+k8s_oidc_rbac:
+  - group: k8s-admins
+    cluster_role: cluster-admin
+  - group: k8s-lecteurs
+    cluster_role: view
+# kubeconfig OIDC du poste (17_kubeconfig_oidc.yml) : aucun secret, connexion par kubelogin.
+k8s_oidc_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-oidc.kubeconfig"

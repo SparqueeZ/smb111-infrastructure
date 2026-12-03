@@ -1,0 +1,87 @@
+---
+# Lot 6 — Keycloak dans le namespace identity, exposé sur https://auth.asgard.internal (décision D-09).
+# Prérequis : 10_pki.yml (asgard-ca), 11_dns.yml, 12_secrets.yml (keycloak-db, keycloak-admin), 13_postgres.yml.
+- name: Racine Asgard de confiance sur le control plane
+  hosts: control_plane
+  become: true
+  tasks:
+    # Les modules Keycloak (15_realm.yml) et les contrôles HTTPS tournent sur Odin :
+    # ils vérifient le certificat de auth.asgard.internal avec le magasin système.
+    - name: Installer la racine Asgard dans le magasin du système
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../docs/security/asgard-root-ca.crt"
+        dest: /usr/local/share/ca-certificates/asgard-root-ca.crt
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Mettre à jour le magasin de certificats
+      tags: [ca]
+
+  handlers:
+    - name: Mettre à jour le magasin de certificats
+      ansible.builtin.command: update-ca-certificates
+      changed_when: true
+
+- name: Keycloak
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Déployer Keycloak (certificat, Deployment, Service, IngressRoute)
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/keycloak/keycloak.yaml') | from_yaml_all | list }}"
+      tags: [keycloak]
+
+    - name: Attendre le certificat auth.asgard.internal
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        name: auth
+        namespace: identity
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 120
+      tags: [keycloak]
+
+    # Premier démarrage : construction de Keycloak et création du schéma, plusieurs minutes.
+    - name: Attendre que Keycloak soit prêt
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: keycloak
+        namespace: identity
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 600
+      tags: [keycloak]
+
+- name: Contrôler l'accès HTTPS
+  hosts: control_plane
+  tasks:
+    - name: Lire la configuration OIDC du realm master par auth.asgard.internal
+      ansible.builtin.uri:
+        url: "{{ keycloak_url }}/realms/master/.well-known/openid-configuration"
+        return_content: true
+      register: keycloak_discovery
+      retries: 12
+      delay: 5
+      until: keycloak_discovery.status == 200
+      tags: [keycloak, check]
+
+    - name: Vérifier l'émetteur publié
+      ansible.builtin.assert:
+        that:
+          - keycloak_discovery.json.issuer == keycloak_url ~ '/realms/master'
+        fail_msg: "Émetteur inattendu : {{ keycloak_discovery.json.issuer }}"
+        quiet: true
+      tags: [keycloak, check]

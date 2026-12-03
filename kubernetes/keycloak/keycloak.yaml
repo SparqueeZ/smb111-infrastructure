@@ -1,0 +1,162 @@
+---
+# Keycloak dans le namespace identity (ansible-playbook 14_keycloak.yml, décision D-09).
+# Base : PostgreSQL du namespace data (base et compte keycloak, lot 5).
+# Secrets : keycloak-db et keycloak-admin, créés par 12_secrets.yml depuis le vault.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: auth
+  namespace: identity
+spec:
+  secretName: auth-tls
+  commonName: "{{ keycloak_hostname }}"
+  dnsNames: ["{{ keycloak_hostname }}"]
+  issuerRef:
+    name: asgard-ca
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: identity
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  # Un seul réplica : cache local, pas de cluster Infinispan (D-09).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 0
+        fsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak
+          image: "{{ keycloak_image }}"
+          args: ["start"]
+          env:
+            # Base de données.
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL_HOST
+              value: postgres.data.svc.cluster.local
+            - name: KC_DB_URL_DATABASE
+              value: keycloak
+            - name: KC_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-db
+                  key: username
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-db
+                  key: password
+            # Nom public et proxy : TLS terminé par Traefik, Keycloak écoute en HTTP dans le cluster.
+            - name: KC_HOSTNAME
+              value: "{{ keycloak_url }}"
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            # En-têtes X-Forwarded-* acceptés seulement depuis le réseau des pods (Traefik).
+            - name: KC_PROXY_TRUSTED_ADDRESSES
+              value: "{{ k8s_pod_subnet }}"
+            - name: KC_CACHE
+              value: local
+            # Sondes et métriques sur le port de gestion 9000 (métriques : lot 8).
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_METRICS_ENABLED
+              value: "true"
+            # Compte d'amorçage temporaire : créé seulement si le realm master n'a aucun
+            # administrateur. Désactivé par 15_realm.yml (tag protect_admin).
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: "{{ keycloak_bootstrap_admin }}"
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin
+                  key: password
+            - name: JAVA_OPTS_KC_HEAP
+              value: "-XX:MaxRAMPercentage=70"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9000
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: management
+            periodSeconds: 20
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+            limits:
+              memory: 1536Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: identity
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  selector:
+    app.kubernetes.io/name: keycloak
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: management
+      port: 9000
+      targetPort: management
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: keycloak
+  namespace: identity
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`{{ keycloak_hostname }}`)
+      kind: Rule
+      services:
+        - name: keycloak
+          port: 80
+  tls:
+    secretName: auth-tls

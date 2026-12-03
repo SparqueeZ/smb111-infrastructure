@@ -26,6 +26,9 @@ jobs:
           python-version: "3.12"
       - name: Installer les outils
         run: pip install ansible ansible-lint yamllint
+      # Collections absentes du paquet ansible (middleware_automation.keycloak, lot 6).
+      - name: Collections du projet
+        run: ansible-galaxy collection install -r requirements.yml
       # ansible.cfg référence ./.vault_pass : un mot de passe factice suffit,
       # le lint ne déchiffre pas group_vars/all/vault.yml (exclu).
       - name: Mot de passe de vault factice
