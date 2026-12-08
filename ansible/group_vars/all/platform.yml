@@ -47,7 +47,14 @@ keycloak_groups:
   - k8s-admins
   - k8s-lecteurs
 
+# MFA (brief §5, FT-14) : code TOTP obligatoire pour les membres de ces groupes.
+keycloak_mfa_role: mfa-obligatoire
+keycloak_mfa_groups: [emarge-gestionnaires]
+keycloak_browser_flow: navigateur-asgard
+
 # Comptes de démonstration : mots de passe dans vault_keycloak_demo_passwords.
+# Comptes soumis à la MFA : secret TOTP (base32, saisi à l'enrôlement) dans
+# vault_keycloak_demo_totp_secrets, facultatif ; sans lui, la vérification s'arrête au code.
 keycloak_demo_users:
   - username: demo-admin
     first_name: Démo
