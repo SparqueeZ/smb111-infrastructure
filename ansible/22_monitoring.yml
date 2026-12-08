@@ -1,0 +1,143 @@
+---
+# Lot 8 — supervision : kube-prometheus-stack dans le namespace monitoring.
+# Prérequis :
+#   - 21_metriques_control_plane.yml (métriques du control plane ouvertes) ;
+#   - 12_secrets.yml avec vault_grafana_admin_password (Secret grafana-admin) ;
+#   - 19_network_policies.yml (traefik-vers-grafana).
+# Valeurs : kubernetes/monitoring/kube-prometheus-stack-values.yaml (gabarit Jinja).
+- name: Supervision
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+  tasks:
+    - name: Lire le Secret du compte admin de Grafana
+      kubernetes.core.k8s_info:
+        kind: Secret
+        namespace: monitoring
+        name: grafana-admin
+      register: grafana_admin_secret
+      tags: [monitoring]
+
+    - name: Exiger le Secret du compte admin de Grafana
+      ansible.builtin.assert:
+        that: grafana_admin_secret.resources | length == 1
+        fail_msg: >-
+          Secret monitoring/grafana-admin absent : ajouter vault_grafana_admin_password au vault,
+          puis lancer ansible-playbook 12_secrets.yml.
+        quiet: true
+      tags: [monitoring]
+
+    - name: Déployer kube-prometheus-stack
+      kubernetes.core.helm:
+        name: kps
+        chart_ref: kube-prometheus-stack
+        chart_repo_url: https://prometheus-community.github.io/helm-charts
+        chart_version: "{{ kube_prometheus_stack_chart_version }}"
+        release_namespace: monitoring
+        values: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/kube-prometheus-stack-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 10m
+      tags: [monitoring]
+
+    - name: Exposer Grafana par Traefik
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/grafana.yaml') | from_yaml_all | list }}"
+      tags: [monitoring, grafana]
+
+    - name: Attendre le certificat de Grafana
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        namespace: monitoring
+        name: grafana
+      register: grafana_certificate
+      until: >-
+        grafana_certificate.resources | length == 1 and
+        (grafana_certificate.resources[0].status.conditions | default([])
+         | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length) == 1
+      retries: 24
+      delay: 5
+      tags: [monitoring, grafana]
+
+- name: Contrôler la supervision
+  hosts: control_plane
+  become: true
+  tags: [monitoring, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    prometheus_pod: prometheus-kps-prometheus-0
+    # Pod éphémère de contrôle. L'image Prometheus n'a ni shell ni wget, et l'API server ne
+    # joint pas le namespace (refus entrant par défaut) : la requête part d'un pod du namespace
+    # monitoring, autorisé par depuis-monitoring. Image busybox déjà épinglée au lot 5.
+    controle_pod: controle-cibles
+    controle_image: "{{ local_path_helper_image }}"
+  tasks:
+    - name: Attendre Prometheus
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, wait, --for=condition=Ready, "pod/{{ prometheus_pod }}", --timeout=300s]
+      changed_when: false
+
+    # Les premières collectes prennent jusqu'à un intervalle (30 s) : on attend qu'aucune cible
+    # ne soit en échec ou inconnue. Pas de « kubectl run -i » : son attachement manque parfois
+    # le début du pod et la réponse arrive en double.
+    - name: Attendre que toutes les cibles soient UP
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
+          -- wget -qO- 'http://kps-prometheus:9090/api/v1/targets?state=active' >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+          kubectl -n monitoring logs {{ controle_pod }}
+        executable: /bin/bash
+      register: prometheus_targets
+      changed_when: false
+      until: >-
+        prometheus_targets.rc == 0 and
+        ((prometheus_targets.stdout | from_json).data.activeTargets
+         | rejectattr('health', 'equalto', 'up') | list | length) == 0
+      retries: 18
+      delay: 10
+      ignore_errors: true
+
+    - name: Supprimer le pod de contrôle
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, delete, pod, "{{ controle_pod }}", --ignore-not-found]
+      changed_when: false
+
+    - name: Lister les cibles
+      ansible.builtin.debug:
+        msg: >-
+          {{ cibles | map(attribute='labels.job')
+             | zip(cibles | map(attribute='scrapeUrl'), cibles | map(attribute='health'))
+             | map('join', '  ') | sort | list }}
+      vars:
+        cibles: "{{ (prometheus_targets.stdout | from_json).data.activeTargets }}"
+      when: prometheus_targets.rc == 0
+
+    - name: Exiger toutes les cibles UP
+      ansible.builtin.assert:
+        that: prometheus_targets is succeeded
+        fail_msg: "Des cibles ne sont pas UP : voir la liste ci-dessus (lastError dans l'API /targets)."
+        quiet: true
+
+- name: Contrôler l'accès à Grafana
+  hosts: control_plane
+  tags: [monitoring, grafana, check]
+  tasks:
+    # Magasin système d'Odin : racine Asgard (14_keycloak.yml).
+    - name: Grafana répond par Traefik
+      ansible.builtin.uri:
+        url: "https://{{ grafana_hostname }}/api/health"

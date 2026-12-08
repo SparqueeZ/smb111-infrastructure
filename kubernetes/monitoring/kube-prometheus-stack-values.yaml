@@ -1,0 +1,90 @@
+---
+# kube-prometheus-stack dans le namespace monitoring (ansible-playbook 22_monitoring.yml, lot 8).
+# Gabarit Jinja : node_ip est l'IP interne d'Odin (control plane).
+# Prometheus, Alertmanager, Grafana, node-exporter et kube-state-metrics.
+fullnameOverride: kps
+
+# --- Operator ---
+# Webhooks d'admission désactivés : l'API server les appellerait depuis le réseau du nœud, ce
+# que refuse le refus entrant par défaut du namespace (network-policies.yaml). Conséquence : une
+# PrometheusRule mal écrite n'est pas refusée à la création ; elle apparaît en erreur dans
+# Prometheus. Sans webhook, le chart exige aussi de couper le TLS de l'operator.
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+
+# --- Prometheus ---
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    retentionSize: 8GB
+    # Prend aussi les ServiceMonitor et règles hors du chart (Émarge, alertes du lot 8).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    scrapeConfigSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        memory: 2Gi
+    # Volume local-path sur un worker (lot 5) : les données restent liées à ce nœud.
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 10Gi
+
+# --- Alertmanager ---
+# Sans volume : silences et notifications en cours sont perdus au redémarrage du pod.
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+# --- Grafana ---
+# Sans volume : tableaux de bord et sources de données viennent du chart et de ConfigMaps.
+# Compte admin depuis le Secret grafana-admin (12_secrets.yml, vault). Exposé par Traefik
+# (kubernetes/monitoring/grafana.yaml) ; connexion Keycloak : tâche « Grafana » (§9.2).
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence:
+    enabled: false
+  grafana.ini:
+    server:
+      root_url: "https://{{ grafana_hostname }}"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 384Mi
+  defaultDashboardsTimezone: Europe/Paris
+
+# --- Cibles propres à kubeadm ---
+# Pods statiques d'Odin : le chart crée un Service sans sélecteur vers ces adresses.
+# Points ouverts par 21_metriques_control_plane.yml (kubeadm-config.yaml.j2).
+kubeControllerManager:
+  endpoints: ["{{ node_ip }}"]
+kubeScheduler:
+  endpoints: ["{{ node_ip }}"]
+kubeEtcd:
+  endpoints: ["{{ node_ip }}"]
+  service:
+    port: 2381
+    targetPort: 2381
+# kube-proxy : DaemonSet, trouvé par son label ; port 10249 par défaut.

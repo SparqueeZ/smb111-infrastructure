@@ -1,0 +1,82 @@
+---
+# Régénère le manifeste d'un pod statique du control plane avec kubeadm, à partir de
+# k8s_kubeadm_config_path, puis attend le pod redémarré. Restaure l'ancien manifeste en cas
+# d'échec. Inclus par 21_metriques_control_plane.yml.
+#
+# Variable attendue : composant
+#   name  : nom du manifeste et préfixe du pod (kube-scheduler, etcd...)
+#   phase : arguments de « kubeadm init phase » (ex. [control-plane, scheduler])
+#   flag  : paramètre attendu dans le manifeste régénéré ; s'il y est déjà, rien ne change
+- name: "Lire le manifeste actuel de {{ composant.name }}"
+  ansible.builtin.slurp:
+    src: "/etc/kubernetes/manifests/{{ composant.name }}.yaml"
+  register: k8s_static_current
+
+- name: "Appliquer le nouveau manifeste de {{ composant.name }}"
+  when: composant.flag not in (k8s_static_current.content | b64decode)
+  block:
+    - name: "Créer le répertoire des sauvegardes, hors de manifests/, pour {{ composant.name }}"
+      ansible.builtin.file:
+        path: "{{ k8s_manifest_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: "Sauvegarder le manifeste de {{ composant.name }}"
+      ansible.builtin.copy:
+        src: "/etc/kubernetes/manifests/{{ composant.name }}.yaml"
+        dest: "{{ k8s_manifest_backup_dir }}/{{ composant.name }}.yaml.avant-metriques"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+    - name: "Régénérer avec kubeadm le manifeste de {{ composant.name }}"
+      ansible.builtin.command:
+        argv: "{{ ['kubeadm', 'init', 'phase'] + composant.phase + ['--config', k8s_kubeadm_config_path] }}"
+      changed_when: true
+
+    # Le kubelet recrée le pod : l'ancien conteneur peut encore répondre quelques secondes,
+    # d'où le contrôle du paramètre sur le pod miroir avant l'état Ready.
+    - name: "Attendre le pod redémarré avec le nouveau paramètre : {{ composant.name }}"
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl get --raw /readyz &&
+          kubectl -n kube-system get pod {{ composant.name }}-{{ inventory_hostname }}
+          -o jsonpath='{.spec.containers[0].command}' | grep -qF -- '{{ composant.flag }}' &&
+          kubectl -n kube-system wait --for=condition=Ready
+          pod/{{ composant.name }}-{{ inventory_hostname }} --timeout=10s
+        executable: /bin/bash
+      register: k8s_static_ready
+      changed_when: false
+      retries: 36
+      delay: 5
+      until: k8s_static_ready.rc == 0
+
+  rescue:
+    - name: "Restaurer le manifeste d'origine de {{ composant.name }}"
+      ansible.builtin.copy:
+        src: "{{ k8s_manifest_backup_dir }}/{{ composant.name }}.yaml.avant-metriques"
+        dest: "/etc/kubernetes/manifests/{{ composant.name }}.yaml"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: "Attendre l'API avec le manifeste d'origine de {{ composant.name }}"
+      ansible.builtin.command:
+        argv: [kubectl, get, --raw, /readyz]
+      register: k8s_static_restored
+      changed_when: false
+      retries: 36
+      delay: 5
+      until: k8s_static_restored.rc == 0
+
+    - name: "Signaler l'échec de {{ composant.name }}"
+      ansible.builtin.fail:
+        msg: >-
+          {{ composant.name }} n'a pas redémarré avec {{ composant.flag }} : manifeste d'origine
+          restauré. Journal : sudo crictl ps -a --name {{ composant.name }}, puis sudo crictl logs <id>.

@@ -1,5 +1,6 @@
 ---
-# Géré par Ansible (04_control_plane.yml, 16_oidc_kubernetes.yml). Ne pas modifier sur le nœud.
+# Géré par Ansible (04_control_plane.yml, 16_oidc_kubernetes.yml, 21_metriques_control_plane.yml).
+# Ne pas modifier sur le nœud.
 # Valeurs : group_vars/all/main.yml et host_vars/{{ inventory_hostname }}.yml.
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -41,6 +42,24 @@ apiServer:
       readOnly: true
       pathType: DirectoryOrCreate
 {% endif %}
+# Lot 8 — métriques du control plane joignables par Prometheus (21_metriques_control_plane.yml).
+# Par défaut kubeadm les limite à 127.0.0.1. Elles écoutent ici sur l'IP interne du nœud,
+# fermée depuis l'extérieur par l'ACL Heimdall (D-08). Les sondes du kubelet suivent l'adresse.
+# controller-manager (10257) et scheduler (10259) : HTTPS, accès à /metrics contrôlé par RBAC.
+controllerManager:
+  extraArgs:
+    - name: bind-address
+      value: "{{ node_ip }}"
+scheduler:
+  extraArgs:
+    - name: bind-address
+      value: "{{ node_ip }}"
+# etcd : métriques en HTTP sur 2381, sans données du cluster. 127.0.0.1 reste pour la sonde.
+etcd:
+  local:
+    extraArgs:
+      - name: listen-metrics-urls
+        value: "http://127.0.0.1:2381,http://{{ node_ip }}:2381"
 networking:
   dnsDomain: cluster.local
   podSubnet: "{{ k8s_pod_subnet }}"
@@ -50,3 +69,8 @@ apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 # Même pilote de cgroup que containerd (SystemdCgroup = true).
 cgroupDriver: systemd
+---
+# Lot 8 — kube-proxy tourne sur chaque nœud : métriques (HTTP 10249) sur toutes ses adresses.
+apiVersion: kubeproxy.config.k8s.io/v1alpha1
+kind: KubeProxyConfiguration
+metricsBindAddress: "0.0.0.0:10249"

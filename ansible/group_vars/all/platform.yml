@@ -26,6 +26,10 @@ dns_app_names:
   - auth
   - grafana
 
+# Lot 8 — supervision (22_monitoring.yml) : Prometheus, Alertmanager, Grafana.
+kube_prometheus_stack_chart_version: 94.6.0
+grafana_hostname: "grafana.{{ asgard_domain }}"
+
 # PostgreSQL (13_postgres.yml, décision D-05).
 postgres_image: docker.io/library/postgres:18.7-trixie
 postgres_storage: 10Gi

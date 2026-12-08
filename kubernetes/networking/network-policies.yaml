@@ -4,7 +4,7 @@
 #
 # Principe : dans emarge, identity, data et monitoring, tout flux entrant est refusé, puis
 # chaque flux nécessaire est ouvert explicitement, par namespace d'origine, pod et port.
-#   Traefik   → emarge-web 8080, emarge-api 8000, keycloak 8080
+#   Traefik   → emarge-web 8080, emarge-api 8000, keycloak 8080, grafana 3000
 #   emarge    → postgres 5432 (pods de l'API et du Job de migration seulement)
 #   identity  → postgres 5432 (pod Keycloak seulement)
 #   monitoring → tous les pods (métriques, lot 8)
@@ -117,6 +117,28 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+---
+# --- monitoring : seul Traefik atteint Grafana depuis l'extérieur du namespace (lot 8) ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-vers-grafana
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 3000
+          protocol: TCP
 ---
 # --- emarge : seul Traefik atteint le web et l'API ---
 apiVersion: networking.k8s.io/v1
