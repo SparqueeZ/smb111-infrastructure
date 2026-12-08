@@ -1,0 +1,73 @@
+# Lot 8 — kube-prometheus-stack : cibles Prometheus
+# Relevé du 08/12/2026 19:25 (Europe/Paris), depuis le poste de contrôle.
+# Déploiement : ansible-playbook 21_metriques_control_plane.yml puis 22_monitoring.yml.
+# Requête : GET http://kps-prometheus:9090/api/v1/targets?state=active, depuis un pod
+# busybox éphémère du namespace monitoring (même méthode que le contrôle de 22_monitoring.yml).
+
+## Versions
+NAME                                
+kps   kube-prometheus-stack-94.6.0  v0.95.2
+Prometheus 3.16.0
+Server Version: v1.37.2
+
+## Pods du namespace monitoring
+NAME                                    READY  STATUS   NODE
+alertmanager-kps-alertmanager-0         2/2    Running  thor-wk-01
+kps-grafana-65f54b9b74-jzj8x            3/3    Running  thor-wk-01
+kps-kube-state-metrics-dc46747f8-nw259  1/1    Running  tyr-wk-02
+kps-operator-6db49775cb-6gmjq           1/1    Running  tyr-wk-02
+kps-prometheus-node-exporter-6624g      1/1    Running  odin-cp-01
+kps-prometheus-node-exporter-8vd5z      1/1    Running  tyr-wk-02
+kps-prometheus-node-exporter-c895x      1/1    Running  thor-wk-01
+prometheus-kps-prometheus-0             2/2    Running  thor-wk-01
+
+## Volume de Prometheus
+NAME                                                      STATUS  CAPACITY  MODES
+prometheus-kps-prometheus-db-prometheus-kps-prometheus-0  Bound   10Gi      local-path
+
+## Cibles actives
+up    apiserver                  https://10.35.10.10:6443/metrics
+up    coredns                    http://10.244.251.142:9153/metrics
+up    coredns                    http://10.244.251.145:9153/metrics
+up    kps-alertmanager           http://10.244.24.245:8080/metrics
+up    kps-alertmanager           http://10.244.24.245:9093/metrics
+up    kps-grafana                http://10.244.24.244:3000/metrics
+up    kps-operator               http://10.244.82.100:8080/metrics
+up    kps-prometheus             http://10.244.24.247:8080/metrics
+up    kps-prometheus             http://10.244.24.247:9090/metrics
+up    kube-controller-manager    https://10.35.10.10:10257/metrics
+up    kube-etcd                  http://10.35.10.10:2381/metrics
+up    kube-proxy                 http://10.35.10.10:10249/metrics
+up    kube-proxy                 http://10.35.10.11:10249/metrics
+up    kube-proxy                 http://10.35.10.12:10249/metrics
+up    kube-scheduler             https://10.35.10.10:10259/metrics
+up    kube-state-metrics         http://10.244.82.99:8080/metrics
+up    kubelet                    https://10.35.10.10:10250/metrics
+up    kubelet                    https://10.35.10.10:10250/metrics/cadvisor
+up    kubelet                    https://10.35.10.10:10250/metrics/probes
+up    kubelet                    https://10.35.10.11:10250/metrics
+up    kubelet                    https://10.35.10.11:10250/metrics/cadvisor
+up    kubelet                    https://10.35.10.11:10250/metrics/probes
+up    kubelet                    https://10.35.10.12:10250/metrics
+up    kubelet                    https://10.35.10.12:10250/metrics/cadvisor
+up    kubelet                    https://10.35.10.12:10250/metrics/probes
+up    node-exporter              http://10.35.10.10:9100/metrics
+up    node-exporter              http://10.35.10.11:9100/metrics
+up    node-exporter              http://10.35.10.12:9100/metrics
+
+Total : 28 cibles, up 28
+
+## Cibles propres à kubeadm (ouvertes par 21_metriques_control_plane.yml)
+kube-scheduler 10259 et kube-controller-manager 10257 : HTTPS sur 10.35.10.10, /metrics sous RBAC
+etcd 2381 : HTTP, http://127.0.0.1:2381 (sonde) et http://10.35.10.10:2381
+kube-proxy 10249 : HTTP, 0.0.0.0 sur chaque nœud
+kube-scheduler-odin-cp-01	--bind-address=10.35.10.10
+kube-controller-manager-odin-cp-01	--bind-address=10.35.10.10
+--listen-metrics-urls=http://127.0.0.1:2381,http://10.35.10.10:2381
+
+## Alertes actives au relevé
+firing   none     Watchdog  
+Total : 1
+
+## Grafana par Traefik
+GET https://grafana.asgard.internal/api/health : HTTP 200

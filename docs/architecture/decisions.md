@@ -14,6 +14,7 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-08 | ACL Heimdall : entrées et sorties du tier limitées, une plage par règle | 02/12/2026 | adoptée |
 | D-09 | Keycloak 26.8.2 : manifeste sans chart, une réplique, realm décrit par Ansible | 03/12/2026 | adoptée |
 | D-10 | Kubernetes authentifie par Keycloak : AuthenticationConfiguration, préfixe `oidc:`, RBAC par groupe | 03/12/2026 | adoptée |
+| D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -134,7 +135,7 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 | PostgreSQL | 18.7 | indépendant de la version de Kubernetes |
 | Keycloak | 26.8.2 (image `quay.io/keycloak/keycloak`) | relevé du 03/12/2026 : indépendant de la version de Kubernetes ; manifeste écrit à la main, sans chart (D-09) ; fonctionne |
 | kube-apiserver, authentification OIDC | 1.37.2 | `AuthenticationConfiguration` en `apiserver.config.k8s.io/v1` ; fonctionne (D-10) |
-| kube-prometheus-stack | | à relever au déploiement (lot 8) |
+| kube-prometheus-stack | chart 94.6.0 (operator v0.95.2, Prometheus 3.16.0) | relevé du 08/12/2026 : contrainte du chart : Kubernetes 1.25 ou plus ; fonctionne, 28 cibles UP (D-11) |
 
 **Décision.** Garder Kubernetes 1.37 et cert-manager 1.21.3. Revoir cert-manager à la publication de la 1.22.
 
@@ -249,3 +250,33 @@ Après la reconstruction du realm, qui change la clé de signature, l'apiserver 
 - `04_control_plane.yml` dépose aussi la configuration d'authentification : un cluster recréé démarre directement avec OIDC.
 
 **À vérifier au lot 10.** Lors d'une reconstruction complète, l'apiserver démarre avant Keycloak. Il doit démarrer quand même, puis accepter les jetons dès que Keycloak répond. Ce cas n'a pas été testé.
+
+## D-11 — Supervision
+
+**Décision.** **kube-prometheus-stack**, chart 94.6.0, release `kps` dans le namespace `monitoring`, déployé par `ansible/22_monitoring.yml`. Valeurs : `kubernetes/monitoring/kube-prometheus-stack-values.yaml`.
+- Prometheus : volume local-path de 10 Gi, rétention 7 jours ou 8 Go.
+- Alertmanager et Grafana sans volume. Les tableaux de bord viennent du chart et de ConfigMaps ; le compte admin de Grafana vient du vault (Secret `grafana-admin`).
+- Grafana est publié à `https://grafana.asgard.internal` par Traefik, avec un certificat de la racine Asgard. NetworkPolicy `traefik-vers-grafana`.
+- Prometheus prend les ServiceMonitor et les règles de tous les namespaces, pas seulement ceux du chart.
+
+**Métriques du control plane.** kubeadm limite à `127.0.0.1` les métriques du scheduler, du controller-manager, d'etcd et de kube-proxy : Prometheus ne peut pas les lire. `kubeadm-config.yaml.j2` les ouvre :
+
+| Composant | Port | Adresse | Protection |
+|---|---|---|---|
+| kube-scheduler | 10259 | IP interne d'Odin | HTTPS, `/metrics` sous RBAC |
+| kube-controller-manager | 10257 | IP interne d'Odin | HTTPS, `/metrics` sous RBAC |
+| etcd | 2381 | `127.0.0.1` (sonde) et IP interne d'Odin | HTTP, métriques seulement, aucune donnée du cluster |
+| kube-proxy | 10249 | toutes les adresses de chaque nœud | HTTP, métriques seulement |
+
+Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne les ouvre pas.
+
+**Application sur le cluster existant.** `ansible/21_metriques_control_plane.yml` régénère un à un les pods statiques avec `kubeadm init phase`, selon la méthode de D-10 : sauvegarde du manifeste, attente du paramètre sur le pod miroir, restauration en cas d'échec. Il réécrit ensuite la configuration de kube-proxy et le redémarre. etcd passe en dernier, car son redémarrage interrompt l'API. Application du 08/12/2026 : environ 45 secondes d'attente pour etcd, pas de retour arrière ; scheduler et controller-manager ont redémarré une fois de plus, faute d'élection de leader pendant la coupure d'etcd. Relance : aucun changement.
+
+**Webhooks d'admission de l'operator désactivés.** L'API server les appellerait depuis le réseau du nœud, ce que refuse le refus entrant par défaut du namespace `monitoring` (lot 7). Conséquence : une PrometheusRule mal écrite n'est pas refusée à la création, elle apparaît en erreur dans Prometheus.
+
+**Vérification.** Capture : [lot8-cibles-prometheus.txt](../captures/lot8-cibles-prometheus.txt). 28 cibles actives, toutes UP : apiserver, etcd, scheduler, controller-manager, kube-proxy, kubelet et cAdvisor des 3 nœuds, node-exporter, CoreDNS, kube-state-metrics et les composants de la stack. Seule alerte active : `Watchdog`, qui tire en permanence pour prouver que la chaîne d'alerte fonctionne. `22_monitoring.yml` refait ce contrôle à chaque exécution.
+
+**Limites.**
+- Les données de Prometheus sont liées au worker qui porte le volume (local-path).
+- Les métriques d'Émarge (`emarge_*`) et de Keycloak ne sont pas encore collectées : il faut des ServiceMonitor, prévus avec les alertes (EXG FCT 04).
+- La connexion à Grafana passe par le compte admin local tant que la connexion Keycloak n'est pas faite (tâche « Grafana »).

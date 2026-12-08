@@ -1,0 +1,110 @@
+---
+# Lot 8 — métriques du control plane pour Prometheus.
+# kubeadm limite à 127.0.0.1 les métriques du scheduler, du controller-manager, d'etcd et de
+# kube-proxy. kubeadm-config.yaml.j2 les ouvre sur l'IP interne des nœuds ; ce playbook porte
+# ce changement sur le cluster existant (kubeadm init ne repasse pas).
+#
+# Un seul control plane : chaque composant redémarre quelques secondes, l'un après l'autre.
+# Pendant le redémarrage d'etcd, l'API répond en erreur. Chaque manifeste est sauvegardé dans
+# /etc/kubernetes/backup et restauré si le pod ne revient pas (tasks/regenerer-pod-statique.yml).
+# Idempotent : un composant qui a déjà le paramètre n'est pas touché.
+- name: Métriques du control plane
+  hosts: control_plane
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    k8s_manifest_backup_dir: /etc/kubernetes/backup
+  tasks:
+    - name: Déposer la configuration kubeadm (métriques ouvertes)
+      ansible.builtin.template:
+        src: kubeadm-config.yaml.j2
+        dest: "{{ k8s_kubeadm_config_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Publier la configuration kubeadm dans le cluster
+      tags: [metriques]
+
+    - name: Valider la configuration kubeadm
+      ansible.builtin.command:
+        argv: [kubeadm, config, validate, --config, "{{ k8s_kubeadm_config_path }}"]
+      changed_when: false
+      tags: [metriques]
+
+    # etcd en dernier : c'est le seul dont le redémarrage interrompt l'API.
+    - name: Régénérer les pods statiques
+      ansible.builtin.include_tasks:
+        file: tasks/regenerer-pod-statique.yml
+        # Sans apply, --tags metriques n'exécuterait pas les tâches incluses.
+        apply:
+          tags: [metriques]
+      loop:
+        - name: kube-scheduler
+          phase: [control-plane, scheduler]
+          flag: "--bind-address={{ node_ip }}"
+        - name: kube-controller-manager
+          phase: [control-plane, controller-manager]
+          flag: "--bind-address={{ node_ip }}"
+        - name: etcd
+          phase: [etcd, local]
+          flag: "--listen-metrics-urls=http://127.0.0.1:2381,http://{{ node_ip }}:2381"
+      loop_control:
+        loop_var: composant
+        label: "{{ composant.name }}"
+      tags: [metriques]
+
+    - name: Lire la configuration de kube-proxy
+      ansible.builtin.command:
+        argv: [kubectl, -n, kube-system, get, configmap, kube-proxy, -o, "jsonpath={.data.config\\.conf}"]
+      register: k8s_kube_proxy_conf
+      changed_when: false
+      tags: [metriques]
+
+    # La phase réécrit le ConfigMap et le DaemonSet ; les pods ne relisent pas le ConfigMap
+    # d'eux-mêmes, d'où le redémarrage progressif du DaemonSet.
+    - name: Mettre à jour kube-proxy
+      when: "'metricsBindAddress: 0.0.0.0:10249' not in k8s_kube_proxy_conf.stdout"
+      tags: [metriques]
+      block:
+        - name: Réécrire la configuration de kube-proxy avec kubeadm
+          ansible.builtin.command:
+            argv: [kubeadm, init, phase, addon, kube-proxy, --config, "{{ k8s_kubeadm_config_path }}"]
+          changed_when: true
+
+        - name: Redémarrer kube-proxy
+          ansible.builtin.command:
+            argv: [kubectl, -n, kube-system, rollout, restart, daemonset/kube-proxy]
+          changed_when: true
+
+        - name: Attendre kube-proxy sur tous les nœuds
+          ansible.builtin.command:
+            argv: [kubectl, -n, kube-system, rollout, status, daemonset/kube-proxy, --timeout=300s]
+          changed_when: false
+
+  handlers:
+    # Même raison que dans 16_oidc_kubernetes.yml : kubeadm upgrade (lot 9) relit ce ConfigMap.
+    - name: Publier la configuration kubeadm dans le cluster
+      ansible.builtin.command:
+        argv: [kubeadm, init, phase, upload-config, kubeadm, --config, "{{ k8s_kubeadm_config_path }}"]
+      changed_when: true
+
+- name: Contrôler les points de métriques
+  hosts: control_plane
+  tags: [metriques, check]
+  tasks:
+    # /healthz est servi sans authentification ; /metrics demande un jeton (RBAC de Prometheus).
+    - name: Le scheduler et le controller-manager répondent sur l'IP du nœud
+      ansible.builtin.uri:
+        url: "https://{{ node_ip }}:{{ item }}/healthz"
+        validate_certs: false
+      loop: [10259, 10257]
+
+    - name: Les métriques d'etcd sont publiées sur l'IP du nœud
+      ansible.builtin.uri:
+        url: "http://{{ node_ip }}:2381/metrics"
+
+    - name: Les métriques de kube-proxy sont publiées sur chaque nœud
+      ansible.builtin.uri:
+        url: "http://{{ hostvars[item].node_ip }}:10249/metrics"
+      loop: "{{ groups['k8s'] }}"
