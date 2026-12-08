@@ -142,6 +142,68 @@
       loop: "{{ keycloak_groups }}"
       tags: [groups]
 
+    # MFA (brief §5, FT-14) : code TOTP obligatoire pour les groupes de keycloak_mfa_groups.
+    # Le rôle de realm porte l'obligation ; il est donné aux groupes, et le flux navigateur
+    # demande le code à qui le détient (à la première connexion : enrôlement du TOTP).
+    - name: Créer le rôle de realm {{ keycloak_mfa_role }}
+      middleware_automation.keycloak.keycloak_role:
+        realm: "{{ keycloak_realm }}"
+        name: "{{ keycloak_mfa_role }}"
+        description: Code TOTP obligatoire à la connexion (flux {{ keycloak_browser_flow }}).
+        state: present
+      tags: [mfa]
+
+    - name: Donner aux groupes soumis à la MFA le rôle {{ keycloak_mfa_role }}
+      middleware_automation.keycloak.keycloak_realm_rolemapping:
+        realm: "{{ keycloak_realm }}"
+        group_name: "{{ item }}"
+        roles:
+          - name: "{{ keycloak_mfa_role }}"
+        state: present
+      loop: "{{ keycloak_mfa_groups }}"
+      tags: [mfa]
+
+    # Même structure que le flux « browser » de Keycloak, sans Kerberos ni fournisseur
+    # d'identité : session existante (cookie), sinon identifiant et mot de passe puis,
+    # pour les détenteurs du rôle, code TOTP.
+    - name: Créer le flux navigateur {{ keycloak_browser_flow }}
+      middleware_automation.keycloak.keycloak_authentication:
+        realm: "{{ keycloak_realm }}"
+        alias: "{{ keycloak_browser_flow }}"
+        description: Navigateur, TOTP obligatoire pour le rôle {{ keycloak_mfa_role }}
+        providerId: basic-flow
+        authenticationExecutions:
+          - providerId: auth-cookie
+            requirement: ALTERNATIVE
+          - displayName: "{{ keycloak_browser_flow }} formulaires"
+            requirement: ALTERNATIVE
+          - providerId: auth-username-password-form
+            requirement: REQUIRED
+            flowAlias: "{{ keycloak_browser_flow }} formulaires"
+          - displayName: "{{ keycloak_browser_flow }} MFA"
+            requirement: CONDITIONAL
+            flowAlias: "{{ keycloak_browser_flow }} formulaires"
+          - providerId: conditional-user-role
+            requirement: REQUIRED
+            flowAlias: "{{ keycloak_browser_flow }} MFA"
+            authenticationConfig:
+              alias: "{{ keycloak_browser_flow }}-role-mfa"
+              config:
+                condUserRole: "{{ keycloak_mfa_role }}"
+                negate: "false"
+          - providerId: auth-otp-form
+            requirement: REQUIRED
+            flowAlias: "{{ keycloak_browser_flow }} MFA"
+        state: present
+      tags: [mfa]
+
+    - name: Lier au realm le flux navigateur {{ keycloak_browser_flow }}
+      middleware_automation.keycloak.keycloak_realm:
+        id: "{{ keycloak_realm }}"
+        realm: "{{ keycloak_realm }}"
+        browser_flow: "{{ keycloak_browser_flow }}"
+      tags: [mfa]
+
     - name: Créer les clients OIDC
       middleware_automation.keycloak.keycloak_client:
         realm: "{{ keycloak_realm }}"
@@ -270,6 +332,10 @@
   hosts: control_plane
   gather_facts: false
   tags: [check]
+  vars:
+    # Comptes soumis à la MFA : sans secret TOTP dans le vault, la connexion doit s'arrêter
+    # à la demande de code (code retour 2 du script) ; avec le secret, elle doit aboutir.
+    keycloak_totp_secrets: "{{ vault_keycloak_demo_totp_secrets | default({}) }}"
   tasks:
     - name: Se connecter avec chaque compte de démonstration (client kubernetes, PKCE)
       ansible.builtin.script:
@@ -277,11 +343,29 @@
         executable: python3
       environment:
         KC_PASSWORD: "{{ vault_keycloak_demo_passwords[item.username] }}"
+        KC_TOTP_SECRET: "{{ keycloak_totp_secrets[item.username] | default('') }}"
       register: keycloak_logins
       changed_when: false
+      failed_when: keycloak_logins.rc != keycloak_rc_attendu | int
+      vars:
+        keycloak_rc_attendu: >-
+          {{ 2 if (item.groups | intersect(keycloak_mfa_groups) | length > 0
+                   and not keycloak_totp_secrets[item.username] | default(''))
+             else 0 }}
       loop: "{{ keycloak_demo_users }}"
       loop_control:
         label: "{{ item.username }}"
+
+    # FT-14 : pour un compte soumis à la MFA, le mot de passe seul ne donne aucun jeton.
+    - name: Contrôler que la MFA arrête les comptes concernés sans code TOTP
+      ansible.builtin.assert:
+        that:
+          - item.item.groups | intersect(keycloak_mfa_groups) | length > 0
+          - (item.stdout | from_json).mfa is defined
+        quiet: true
+      loop: "{{ keycloak_logins.results | selectattr('rc', 'equalto', 2) | list }}"
+      loop_control:
+        label: "{{ item.item.username }} : {{ (item.stdout | from_json).mfa }}"
 
     - name: Contrôler l'émetteur, l'audience et les groupes de chaque jeton
       ansible.builtin.assert:
@@ -293,7 +377,7 @@
         quiet: true
       vars:
         claims: "{{ item.stdout | from_json }}"
-      loop: "{{ keycloak_logins.results }}"
+      loop: "{{ keycloak_logins.results | selectattr('rc', 'equalto', 0) | list }}"
       loop_control:
         label: "{{ item.item.username }} : {{ (item.stdout | from_json).groups }}"
 
@@ -307,8 +391,15 @@
         executable: python3
       environment:
         KC_PASSWORD: "{{ vault_keycloak_demo_passwords[item.username] }}"
+        KC_TOTP_SECRET: "{{ keycloak_totp_secrets[item.username] | default('') }}"
       register: emarge_logins
       changed_when: false
+      failed_when: emarge_logins.rc != keycloak_rc_attendu | int
+      vars:
+        keycloak_rc_attendu: >-
+          {{ 2 if (item.groups | intersect(keycloak_mfa_groups) | length > 0
+                   and not keycloak_totp_secrets[item.username] | default(''))
+             else 0 }}
       # Seulement les comptes membres d'un groupe emarge-* (demo-lecteur n'en a aucun).
       when: item.groups | select('match', 'emarge-') | list | length > 0
       loop: "{{ keycloak_demo_users }}"
@@ -325,6 +416,6 @@
         quiet: true
       vars:
         claims: "{{ item.stdout | from_json }}"
-      loop: "{{ emarge_logins.results | rejectattr('skipped', 'defined') | list }}"
+      loop: "{{ emarge_logins.results | rejectattr('skipped', 'defined') | selectattr('rc', 'equalto', 0) | list }}"
       loop_control:
         label: "{{ item.item.username }} : aud={{ (item.stdout | from_json).aud }}"

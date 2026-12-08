@@ -1,0 +1,54 @@
+---
+# Lot 7 — recharger le jeu de démonstration d'Émarge (recette D07, soutenance).
+# DESTRUCTIF : efface toutes les données de la base emarge. Confirmation obligatoire :
+#   ansible-playbook 20_emarge_demo.yml -e emarge_effacer_donnees=oui
+# Prérequis : 18_emarge.yml (application en place), 15_realm.yml (comptes damien, chloe,
+# karim, alice, bruno). En mode oidc, le seed laisse les `sub` vides : chaque personne est
+# rattachée à son compte Keycloak à sa première connexion.
+- name: Jeu de démonstration Émarge
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    emarge_manifests: "{{ playbook_dir }}/../kubernetes/emarge"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Exiger la confirmation d'effacement
+      ansible.builtin.assert:
+        that: emarge_effacer_donnees | default('non') == 'oui'
+        fail_msg: "Efface toutes les données d'Émarge : relancer avec -e emarge_effacer_donnees=oui"
+        quiet: true
+
+    # Un Job terminé ne se relance pas : on retire le précédent avant d'en créer un neuf.
+    - name: Retirer le Job de démonstration précédent
+      kubernetes.core.k8s:
+        state: absent
+        api_version: batch/v1
+        kind: Job
+        name: emarge-seed
+        namespace: emarge
+        delete_options:
+          propagationPolicy: Foreground
+        wait: true
+        wait_timeout: 120
+
+    - name: Lancer le chargement
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', emarge_manifests ~ '/seed.yaml') | from_yaml }}"
+
+    - name: Attendre la fin du chargement
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        name: emarge-seed
+        namespace: emarge
+        wait: true
+        wait_condition:
+          type: Complete
+          status: "True"
+        wait_timeout: 300

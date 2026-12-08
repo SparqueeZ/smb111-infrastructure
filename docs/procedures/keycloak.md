@@ -15,7 +15,7 @@ Keycloak (`https://auth.asgard.internal`) gère les identités du projet. Le rea
 |---|---|
 | `kubernetes/keycloak/keycloak.yaml` | Certificate `auth-tls`, Deployment, Service et IngressRoute dans `identity` |
 | `ansible/14_keycloak.yml` | Racine Asgard dans le magasin système d'Odin, déploiement, attente du certificat et du pod, contrôle de la découverte OIDC |
-| `ansible/15_realm.yml` | Client de service `ansible`, realm `asgard`, groupes, clients, comptes de démonstration, administrateurs nominatifs, désactivation du compte d'amorçage. Tag `check` : connexion de chaque compte |
+| `ansible/15_realm.yml` | Client de service `ansible`, realm `asgard`, groupes, MFA des gestionnaires (rôle `mfa-obligatoire`, flux `navigateur-asgard`), clients, comptes de démonstration, administrateurs nominatifs, désactivation du compte d'amorçage. Tag `check` : connexion de chaque compte |
 | `ansible/16_oidc_kubernetes.yml` | `--authentication-config` sur kube-apiserver (avec sauvegarde et retour arrière), liaisons RBAC des groupes, contrôles `kubectl auth can-i` |
 | `ansible/17_kubeconfig_oidc.yml` | kubeconfig OIDC du poste (`~/.kube/asgard-oidc.kubeconfig`) : à lancer par chaque membre, hors de `site.yml` |
 | `ansible/templates/authentication-config.yaml.j2` | `AuthenticationConfiguration` de l'apiserver |
@@ -75,6 +75,22 @@ Résultats de référence : [lot6-exg-gen-05-separation-roles.txt](../captures/l
 Il faut être membre de `k8s-admins` ou de `k8s-lecteurs` dans le realm `asgard`. Sinon toutes les commandes répondent `Forbidden`.
 
 **Compte de secours.** Si Keycloak est indisponible, le kubeconfig d'administration du lot 4 (`~/.kube/asgard-admin.kubeconfig`, produit par `07_kubeconfig.yml`) fonctionne toujours. Il est réservé à ce cas.
+
+## Code TOTP des gestionnaires (MFA, lot 7)
+
+Les membres de `emarge-gestionnaires` doivent saisir un code TOTP après leur mot de passe (brief §5, test FT-14). Le groupe reçoit le rôle de realm `mfa-obligatoire`. Le flux navigateur `navigateur-asgard` demande le code à qui détient ce rôle. Les autres comptes ne sont pas concernés. Tout est décrit dans `platform.yml` (`keycloak_mfa_groups`, `keycloak_mfa_role`, `keycloak_browser_flow`) et appliqué par `15_realm.yml` (tag `mfa`).
+
+Sont concernés aujourd'hui : `damien`, `demo-gestionnaire` et `demo-admin`.
+
+**Enrôlement (une fois par compte).**
+1. Se connecter à `https://emarge.asgard.internal` avec le compte. Keycloak affiche « Configurer l'authentification mobile ».
+2. Scanner le QR code avec une application TOTP (FreeOTP, Google Authenticator, Aegis…).
+3. Pour garder les contrôles automatiques, cliquer « Impossible de scanner ? ». Keycloak affiche alors le secret en clair : le recopier dans le vault, dans `vault_keycloak_demo_totp_secrets`, sous le nom du compte. Ce secret ne va **jamais** ailleurs que dans le vault.
+4. Saisir le code affiché par l'application, puis valider.
+
+**Vérification.** `ansible-playbook 15_realm.yml --tags check`. Un compte soumis à la MFA dont le secret n'est pas dans le vault doit s'arrêter à la demande de code (`enrolement TOTP demandé` ou `code TOTP demandé`) : le mot de passe seul ne donne aucun jeton. Avec le secret, `verifier-oidc.py` calcule le code et la connexion aboutit.
+
+**Code perdu.** Dans la console d'administration, realm `asgard`, ouvrir l'utilisateur, onglet « Credentials », supprimer l'identifiant OTP. Le compte refait l'enrôlement à la connexion suivante. Retirer aussi l'ancien secret du vault.
 
 ## Console d'administration
 

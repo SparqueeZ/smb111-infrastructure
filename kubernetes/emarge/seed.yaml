@@ -1,0 +1,76 @@
+---
+# Jeu de démonstration d'Émarge (recette, soutenance) : EFFACE toutes les données de la base
+# emarge puis recharge formation, groupes, planning et émargements datés du jour.
+# Lancé seulement par 20_emarge_demo.yml, avec confirmation explicite.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: emarge-seed
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-seed
+    app.kubernetes.io/part-of: emarge
+    app.kubernetes.io/version: "{{ emarge_version }}"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: emarge-seed
+        app.kubernetes.io/part-of: emarge
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seed
+          image: "{{ emarge_api_image }}"
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/db/seed/index.ts"]
+          envFrom:
+            - configMapRef:
+                name: emarge-config
+            - secretRef:
+                name: emarge-app
+          env:
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: asgard-ca
+              mountPath: /etc/asgard
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: asgard-ca
+          configMap:
+            name: asgard-root-ca

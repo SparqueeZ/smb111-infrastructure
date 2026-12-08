@@ -1,0 +1,249 @@
+Lot 7 — Recette fonctionnelle d'Émarge (cahier D07, FT-01 à FT-18)
+Date : 08/12/2026. Émarge 1.0.1 (images ghcr.io épinglées par empreinte, platform.yml).
+URL : https://emarge.asgard.internal ; Keycloak : realm asgard, client emarge (public, PKCE).
+Comptes : damien (gestionnaire), chloe et karim (formateurs), alice et bruno (apprenants),
+demo-formateur (formateur du groupe de recette). Mots de passe dans le vault, jamais ici.
+
+Méthode (D07) : tous les tests au niveau de l'API avec de vrais jetons Keycloak ; les
+parcours FT-01, FT-03 et FT-10 rejoués à la main dans le navigateur, sur les trois profils.
+
+1. Parcours manuel dans le navigateur (Baptiste, 14:45-14:55 heure de Paris)
+---------------------------------------------------------------------------
+Résultat déclaré : tout OK, sauf FT-14 (non vérifiable, voir écarts).
+  damien  : création d'une séance du groupe A à 15:00 avec chloé (FT-17)
+  chloe   : ses séances triées, ouverture 15 min avant, QR projeté (FT-13)
+  alice   : connexion SSO, scan du QR, signature, statut présent (FT-01, FT-03)
+  chloe   : signature d'alice reçue en direct (FT-18), clôture signée (FT-10)
+  damien  : export PDF de la feuille clôturée (FT-12)
+  alice   : déconnexion, retour à Keycloak (FT-01)
+
+Traces en base et dans les journaux de l'API (heures de Paris pour la base,
+UTC pour les journaux). La séance de 15:00 est celle du parcours ; celles de 09:00
+viennent du jeu de démonstration.
+
+    date    |  debut   |   fin    | salle | grp | formateur |  statut   | ouverte  |  close   | presents | absents 
+------------+----------+----------+-------+-----+-----------+-----------+----------+----------+----------+---------
+ 2026-12-08 | 09:00:00 | 12:30:00 | B204  | A   | chloe     | cloturee  | 08:46:00 | 12:32:00 |       15 |       0
+ 2026-12-08 | 09:00:00 | 12:30:00 | B210  | B   | karim     | cloturee  | 08:46:00 | 12:32:00 |       12 |       1
+ 2026-12-08 | 14:00:00 | 17:30:00 | B210  | B   | karim     | planifiee |          |          |        0 |       0
+ 2026-12-08 | 15:00:00 | 17:30:00 | B204  | A   | chloe     | cloturee  | 14:50:43 | 14:54:08 |        2 |      13
+(4 rows)
+
+ identifiant |   role    | statut  |  heure   |    empreinte     | a_signature 
+-------------+-----------+---------+----------+------------------+-------------
+ alice       | apprenant | present | 08:48:10 | ace05a76e8d16516 | t
+ bruno       | apprenant | present | 08:52:26 | ca77e749a06d2e41 | t
+ chloe       | formateur | present | 12:32:00 | dc14a0deaf5d84f7 | t
+ alice       | apprenant | present | 14:53:08 | a03f75d46a54cd50 | t
+ bruno       | apprenant | absent  |          |                  | f
+ chloe       | formateur | present | 14:54:08 | f76f5e98907df93b | t
+(6 rows)
+
+13:54:08 POST /api/seances/f6ba52e7-efe8-46c3-9886-4bd9643e6267/cloture 200 emarge-api-56ddf95dbb-9b45r
+13:54:53 GET /api/seances/f6ba52e7-efe8-46c3-9886-4bd9643e6267/feuille.pdf 200 emarge-api-56ddf95dbb-9b45r
+
+2. Recette automatisée par l'API (jeu de démonstration rechargé juste avant)
+-----------------------------------------------------------------------------
+Script hors dépôt : jetons obtenus par le flux PKCE réel (variante de scripts/verifier-oidc.py),
+jamais affichés. Un groupe « Recette D07 » (alice, bruno, demo-formateur) isole les
+séances de test du planning de démonstration. FT-15 est contrôlé dans le pod et depuis
+l'extérieur.
+
+=== Rechargement du jeu de démonstration (20_emarge_demo.yml)
+PLAY RECAP *********************************************************************
+odin-cp-01                 : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+{"level":"info","time":"2026-12-08T14:01:07.229Z","pod":"emarge-seed-wpxr6","seances":60,"msg":"données de démonstration chargées"}
+
+Recette API Émarge — 2026-12-08T15:01:19+01:00
+
+FT-01  OK  damien : jeton Keycloak accepté, profil gestionnaire — HTTP 200
+FT-01  OK  chloe : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  karim : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  alice : jeton Keycloak accepté, profil apprenant — HTTP 200
+FT-01  OK  bruno : jeton Keycloak accepté, profil apprenant — HTTP 200
+FT-01  OK  demo-formateur : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  sans jeton : refus — HTTP 401
+FT-17  OK  création du groupe Recette — HTTP 201
+FT-17  OK  modification du groupe — HTTP 200
+FT-17  OK  inscription de alice au groupe Recette — HTTP 201
+FT-17  OK  inscription de bruno au groupe Recette — HTTP 201
+FT-17  OK  suppression d'un groupe sans séance — HTTP 204
+FT-17  OK  suppression refusée pour un groupe qui a des séances — HTTP 409 groupe_utilise
+FT-17  OK  planification 14:31-15:05 salle REC1 — HTTP 201 
+FT-17  OK  planification 15:06-15:46 salle REC2 — HTTP 201 
+FT-17  OK  planification 16:01-16:11 salle REC3 — HTTP 201 
+FT-17  OK  modification d'une séance planifiée — HTTP 200
+FT-17  OK  chevauchement refusé (même groupe) — HTTP 409
+FT-02  OK  alice ne voit que ses groupes — groupes ['A', 'Recette D07']
+FT-02  OK  chaque séance porte le statut d'alice
+FT-13  OK  chloé voit ses séances, triées par date — 8 séances
+FT-13  OK  chloé ne voit pas la séance d'un autre formateur — HTTP 403
+FT-13  OK  chloé ne peut pas ouvrir la séance d'un autre formateur — HTTP 403
+FT-09  OK  ouverture plus de 15 min avant le début refusée — HTTP 409 ouverture_trop_tot
+FT-08  OK  ouverture d'une séance commencée il y a 30 min — HTTP 200
+FT-08  OK  signature au-delà de 15 min : en retard — HTTP 201, {"seance": {"id": "7ef75001-bc6d-49c4-b31f-6401e0822586", "date": "2026-12-08", "debut": "14:31", "fin": "15:05", "debut
+FT-03  OK  ouverture 5 min avant le début — HTTP 200
+FT-03  OK  QR émis, durée 30 s — HTTP 200
+FT-03  OK  scan du QR : ticket délivré — HTTP 200
+FT-03  OK  signature acceptée — HTTP 201
+FT-18  OK  signature visible chez le formateur en moins de 10 s — 0.4 s
+FT-03  OK  statut présent, heure serveur, empreinte — 2026-12-08T14:01:25.163Z
+FT-18  OK  compteur signés / inscrits exact — 1/2
+FT-06  OK  deuxième scan refusé — HTTP 409 deja_signe
+FT-05  OK  QR modifié refusé (signature HMAC invalide) — HTTP 400 qr_invalide
+FT-07  OK  alice refusée sur une séance du groupe B — HTTP 403
+FT-04  OK  QR de plus de 30 s refusé — HTTP 410 qr_expire
+FT-12  OK  export refusé tant que la séance n'est pas clôturée — HTTP 409
+FT-10  OK  clôture signée, non-signataires absents — HTTP 200, absents 1
+FT-10  OK  feuille figée : plus de QR après clôture — HTTP 409 seance_non_ouverte
+FT-10  OK  feuille figée : scan refusé après clôture — HTTP 410 qr_expire
+FT-11  OK  correction sans motif refusée — HTTP 400
+FT-11  OK  correction motivée acceptée — HTTP 201
+FT-11  OK  ancien et nouveau statut tracés — {"ancienStatut": "absent", "nouveauStatut": "excuse", "motif": "Justificatif médical remis (recette D07)"}
+FT-13  OK  chloé ne peut pas corriger la séance d'un autre formateur — HTTP 403
+FT-12  OK  feuille PDF de la séance clôturée — HTTP 200, 4114 octets
+FT-12  OK  export CSV d'assiduité (gestionnaire) — HTTP 200, 43 lignes
+FT-12  OK  export refusé à un apprenant — HTTP 403
+FT-14  KO  damien accède à la gestion sans code TOTP (MFA non configurée) — écart : TOTP non exigé pour emarge-gestionnaires
+FT-16  OK  X-Served-By sur chaque réponse de l'API — 59 réponses, 2 réplicas : ['emarge-api-56ddf95dbb-9b45r', 'emarge-api-56ddf95dbb-j7sdh']
+FT-17  OK  annulation d'une séance planifiée — HTTP 200
+
+50/51 contrôles OK
+
+=== FT-15 : sondes et métriques sur 8081, dans le pod
+/healthz 200 {"status":"ok"}
+/readyz 200 {"status":"ready"}
+/metrics 200 743 séries emarge_*
+=== FT-15 : inaccessible depuis l'extérieur
+/healthz      200 text/html (pas de métriques)
+/readyz       200 text/html (pas de métriques)
+/metrics      200 text/html (pas de métriques)
+/api/healthz  401 application/json; charset=utf-8 (pas de métriques)
+/api/metrics  401 application/json; charset=utf-8 (pas de métriques)
+port 8081 sur 10.0.50.33 : 000
+connexion impossible (attendu)
+
+=== Tentatives refusées journalisées (FT-04, FT-05, FT-06, FT-07)
+      2 "event":"acces_refuse"
+      2 "event":"cloture"
+      1 "event":"double_signature"
+      2 "event":"export"
+      2 "event":"qr_expire"
+      1 "event":"qr_falsifie"
+
+3. Synthèse du premier passage
+-------------------------------
+FT-01 à FT-13 et FT-15 à FT-18 conformes ; FT-14 KO. 50 contrôles API sur 51.
+
+4. Écarts relevés au premier passage
+------------------------------------
+FT-14  MFA du gestionnaire : le realm n'exigeait pas de code TOTP pour le groupe
+       emarge-gestionnaires ; damien accédait à la gestion avec son seul mot de passe.
+E10    Une signature PNG corrompue était acceptée à l'émargement (seul l'en-tête PNG
+       était contrôlé) puis faisait échouer l'export PDF de toute la feuille (HTTP 500,
+       « Incomplete or corrupt PNG file » dans pdfkit). Observé avec une image factice
+       invalide de la suite de tests.
+
+5. Corrections et contre-recette (08/12/2026, Émarge 1.0.2)
+-----------------------------------------------------------
+FT-14  Rôle de realm mfa-obligatoire donné au groupe emarge-gestionnaires ; flux
+       navigateur navigateur-asgard : cookie, ou bien identifiant et mot de passe puis,
+       pour les détenteurs du rôle, code TOTP obligatoire (15_realm.yml, commit 7ced726).
+       damien enrôlé par Baptiste (application TOTP) ; secret dans le vault seulement.
+E10    Émarge 1.0.2 (tag v1.0.2, 2a394c4) : PNG de signature entièrement contrôlé
+       (blocs, CRC, IHDR, décompression, taille des pixels) ; un PNG corrompu reçoit 400.
+       À l'export, une image illisible est remplacée par « signature illisible » au lieu
+       de faire échouer la feuille.
+
+Contre-recette complète par l'API, jeu de démonstration rechargé, damien connecté avec
+son code TOTP (calculé par le script depuis le secret du vault) :
+
+=== Rechargement du jeu de démonstration (20_emarge_demo.yml)
+PLAY RECAP *********************************************************************
+odin-cp-01                 : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+{"level":"info","time":"2026-12-08T14:28:18.447Z","pod":"emarge-seed-4v98r","seances":60,"msg":"données de démonstration chargées"}
+
+Recette API Émarge — 2026-12-08T15:28:31+01:00
+
+FT-01  OK  damien : jeton Keycloak accepté, profil gestionnaire — HTTP 200
+FT-01  OK  chloe : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  karim : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  alice : jeton Keycloak accepté, profil apprenant — HTTP 200
+FT-01  OK  bruno : jeton Keycloak accepté, profil apprenant — HTTP 200
+FT-01  OK  demo-formateur : jeton Keycloak accepté, profil formateur — HTTP 200
+FT-01  OK  sans jeton : refus — HTTP 401
+FT-17  OK  création du groupe Recette — HTTP 201
+FT-17  OK  modification du groupe — HTTP 200
+FT-17  OK  inscription de alice au groupe Recette — HTTP 201
+FT-17  OK  inscription de bruno au groupe Recette — HTTP 201
+FT-17  OK  suppression d'un groupe sans séance — HTTP 204
+FT-17  OK  suppression refusée pour un groupe qui a des séances — HTTP 409 groupe_utilise
+FT-17  OK  planification 14:58-15:32 salle REC1 — HTTP 201 
+FT-17  OK  planification 15:33-16:13 salle REC2 — HTTP 201 
+FT-17  OK  planification 16:28-16:38 salle REC3 — HTTP 201 
+FT-17  OK  modification d'une séance planifiée — HTTP 200
+FT-17  OK  chevauchement refusé (même groupe) — HTTP 409
+FT-02  OK  alice ne voit que ses groupes — groupes ['A', 'Recette D07']
+FT-02  OK  chaque séance porte le statut d'alice
+FT-13  OK  chloé voit ses séances, triées par date — 8 séances
+FT-13  OK  chloé ne voit pas la séance d'un autre formateur — HTTP 403
+FT-13  OK  chloé ne peut pas ouvrir la séance d'un autre formateur — HTTP 403
+FT-09  OK  ouverture plus de 15 min avant le début refusée — HTTP 409 ouverture_trop_tot
+FT-08  OK  ouverture d'une séance commencée il y a 30 min — HTTP 200
+FT-08  OK  signature au-delà de 15 min : en retard — HTTP 201, {"seance": {"id": "721ea282-00a1-4818-91ec-2cd3206aec14", "date": "2026-12-08", "debut": "14:58", "fin": "15:32", "debut
+FT-03  OK  ouverture 5 min avant le début — HTTP 200
+FT-03  OK  QR émis, durée 30 s — HTTP 200
+FT-03  OK  scan du QR : ticket délivré — HTTP 200
+FT-03  OK  signature acceptée — HTTP 201
+FT-18  OK  signature visible chez le formateur en moins de 10 s — 0.3 s
+FT-03  OK  statut présent, heure serveur, empreinte — 2026-12-08T14:28:36.380Z
+FT-18  OK  compteur signés / inscrits exact — 1/2
+E10    OK  signature PNG corrompue refusée — HTTP 400 validation
+FT-06  OK  deuxième scan refusé — HTTP 409 deja_signe
+FT-05  OK  QR modifié refusé (signature HMAC invalide) — HTTP 400 qr_invalide
+FT-07  OK  alice refusée sur une séance du groupe B — HTTP 403
+FT-04  OK  QR de plus de 30 s refusé — HTTP 410 qr_expire
+FT-12  OK  export refusé tant que la séance n'est pas clôturée — HTTP 409
+FT-10  OK  clôture signée, non-signataires absents — HTTP 200, absents 1
+FT-10  OK  feuille figée : plus de QR après clôture — HTTP 409 seance_non_ouverte
+FT-10  OK  feuille figée : scan refusé après clôture — HTTP 410 qr_expire
+FT-11  OK  correction sans motif refusée — HTTP 400
+FT-11  OK  correction motivée acceptée — HTTP 201
+FT-11  OK  ancien et nouveau statut tracés — {"ancienStatut": "absent", "nouveauStatut": "excuse", "motif": "Justificatif médical remis (recette D07)"}
+FT-13  OK  chloé ne peut pas corriger la séance d'un autre formateur — HTTP 403
+FT-12  OK  feuille PDF de la séance clôturée — HTTP 200, 4119 octets
+FT-12  OK  export CSV d'assiduité (gestionnaire) — HTTP 200, 43 lignes
+FT-12  OK  export refusé à un apprenant — HTTP 403
+FT-14  OK  damien sans code TOTP : aucun jeton (connexion arrêtée au code) — code retour 2, {"preferred_username": "damien", "mfa": "code TOTP demandé"}
+FT-14  OK  damien avec code TOTP : accès à la gestion — HTTP 200
+FT-16  OK  X-Served-By sur chaque réponse de l'API — 63 réponses, 2 réplicas : ['emarge-api-64df7748bc-dv7xh', 'emarge-api-64df7748bc-k4r9w']
+FT-17  OK  annulation d'une séance planifiée — HTTP 200
+
+53/53 contrôles OK
+
+=== FT-15 : sondes et métriques sur 8081, dans le pod
+/healthz 200 {"status":"ok"}
+/readyz 200 {"status":"ready"}
+/metrics 200 448 séries emarge_*
+=== FT-15 : inaccessible depuis l'extérieur
+/healthz      200 text/html (pas de métriques)
+/readyz       200 text/html (pas de métriques)
+/metrics      200 text/html (pas de métriques)
+/api/healthz  401 application/json; charset=utf-8 (pas de métriques)
+/api/metrics  401 application/json; charset=utf-8 (pas de métriques)
+port 8081 sur 10.0.50.33 : 000
+connexion impossible (attendu)
+
+=== Tentatives refusées journalisées (FT-04, FT-05, FT-06, FT-07)
+      2 "event":"acces_refuse"
+      2 "event":"cloture"
+      1 "event":"double_signature"
+      2 "event":"export"
+      2 "event":"qr_expire"
+      1 "event":"qr_falsifie"
+
+6. Synthèse finale
+------------------
+FT-01 OK  FT-02 OK  FT-03 OK  FT-04 OK  FT-05 OK  FT-06 OK  FT-07 OK  FT-08 OK  FT-09 OK
+FT-10 OK  FT-11 OK  FT-12 OK  FT-13 OK  FT-14 OK  FT-15 OK  FT-16 OK  FT-17 OK  FT-18 OK
+18 tests sur 18 conformes ; 53 contrôles API sur 53, plus le parcours manuel des trois profils.

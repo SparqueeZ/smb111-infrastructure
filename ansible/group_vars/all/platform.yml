@@ -47,7 +47,14 @@ keycloak_groups:
   - k8s-admins
   - k8s-lecteurs
 
+# MFA (brief §5, FT-14) : code TOTP obligatoire pour les membres de ces groupes.
+keycloak_mfa_role: mfa-obligatoire
+keycloak_mfa_groups: [emarge-gestionnaires]
+keycloak_browser_flow: navigateur-asgard
+
 # Comptes de démonstration : mots de passe dans vault_keycloak_demo_passwords.
+# Comptes soumis à la MFA : secret TOTP (base32, saisi à l'enrôlement) dans
+# vault_keycloak_demo_totp_secrets, facultatif ; sans lui, la vérification s'arrête au code.
 keycloak_demo_users:
   - username: demo-admin
     first_name: Démo
@@ -68,6 +75,28 @@ keycloak_demo_users:
   - username: demo-apprenant
     first_name: Démo
     last_name: Apprenant
+    groups: [emarge-apprenants]
+  # Personnes du jeu de démonstration d'Émarge (seed, brief §5, cahier de recette D07) :
+  # même identifiant que dans le seed, rattachées par identifiant à leur première connexion.
+  - username: damien
+    first_name: Damien
+    last_name: Roche
+    groups: [emarge-gestionnaires]
+  - username: chloe
+    first_name: Chloé
+    last_name: Lefèvre
+    groups: [emarge-formateurs]
+  - username: karim
+    first_name: Karim
+    last_name: Saadi
+    groups: [emarge-formateurs]
+  - username: alice
+    first_name: Alice
+    last_name: Durand
+    groups: [emarge-apprenants]
+  - username: bruno
+    first_name: Bruno
+    last_name: Marchal
     groups: [emarge-apprenants]
 
 # Clients OIDC.
@@ -138,7 +167,7 @@ k8s_oidc_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-o
 # Images publiées par la CI du dépôt Émarge sur ghcr.io (publiques : aucun secret de tirage).
 # Désignées par version et par empreinte : un pod ne démarre que sur l'image testée en CI.
 # Nouvelle version : reprendre les deux empreintes dans le récapitulatif de l'exécution GitHub.
-emarge_version: 1.0.0
-emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.0@sha256:b9e50bcaca675ee830647f4f4f3766175aaadf089b312ad3147b1c45a372865a"
-emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.0@sha256:7ebb89faecb666a879c4dd7a6dde181613d2c67eb675bf67938acbd6d2e86217"
+emarge_version: 1.0.2
+emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.2@sha256:a9ad18fda6cd577deb121223bd645a517a127a195289a92fb2d1263d562d7620"
+emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.2@sha256:1d7c458833a09d97b28fc5c7189067acfd9415e2df20799e4cb379b2bcbbd938"
 emarge_hostname: "emarge.{{ asgard_domain }}"

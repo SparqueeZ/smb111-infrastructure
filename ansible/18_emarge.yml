@@ -87,6 +87,25 @@
       loop: [emarge-api, emarge-web]
       tags: [emarge]
 
+    # Available est vrai dès un réplica prêt (maxUnavailable 1) : on attend la fin du
+    # remplacement, tous les réplicas à la nouvelle version et prêts.
+    - name: Attendre la fin du déploiement progressif
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: "{{ item }}"
+        namespace: emarge
+      register: emarge_rollout
+      until: >-
+        emarge_rollout.resources | length == 1 and
+        (emarge_rollout.resources[0].status.observedGeneration | default(0)) >= emarge_rollout.resources[0].metadata.generation and
+        (emarge_rollout.resources[0].status.updatedReplicas | default(0)) == emarge_rollout.resources[0].spec.replicas and
+        (emarge_rollout.resources[0].status.readyReplicas | default(0)) == emarge_rollout.resources[0].spec.replicas and
+        (emarge_rollout.resources[0].status.replicas | default(0)) == emarge_rollout.resources[0].spec.replicas
+      retries: 30
+      delay: 10
+      loop: [emarge-api, emarge-web]
+      tags: [emarge]
+
 - name: Contrôler Émarge
   hosts: control_plane
   become: true
