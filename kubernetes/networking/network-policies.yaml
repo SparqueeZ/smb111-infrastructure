@@ -1,0 +1,223 @@
+---
+# Cloisonnement des flux entrants des namespaces applicatifs (lot 7, décision D-04 :
+# Calico applique les NetworkPolicies standard). Appliqué par ansible/19_network_policies.yml.
+#
+# Principe : dans emarge, identity, data et monitoring, tout flux entrant est refusé, puis
+# chaque flux nécessaire est ouvert explicitement, par namespace d'origine, pod et port.
+#   Traefik   → emarge-web 8080, emarge-api 8000, keycloak 8080
+#   emarge    → postgres 5432 (pods de l'API et du Job de migration seulement)
+#   identity  → postgres 5432 (pod Keycloak seulement)
+#   monitoring → tous les pods (métriques, lot 8)
+# Les sorties ne sont pas filtrées ici. Les sondes du kubelet viennent du nœud et restent
+# toujours autorisées. L'API joint Keycloak par https://auth.asgard.internal, donc par Traefik.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-entrant-par-defaut
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: depuis-monitoring
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-entrant-par-defaut
+  namespace: identity
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: depuis-monitoring
+  namespace: identity
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-entrant-par-defaut
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: depuis-monitoring
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-entrant-par-defaut
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: depuis-monitoring
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+# --- emarge : seul Traefik atteint le web et l'API ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-vers-web
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-vers-api
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8000
+          protocol: TCP
+---
+# --- identity : seul Traefik atteint Keycloak (port 9000 de gestion : monitoring seulement) ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-vers-keycloak
+  namespace: identity
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+# --- data : PostgreSQL pour les seuls pods applicatifs qui en ont besoin ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: applications-vers-postgres
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: [Ingress]
+  ingress:
+    # API Émarge et Job de migration (un pod quelconque du namespace emarge est refusé).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: emarge
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [emarge-api, emarge-migrate]
+      ports:
+        - port: 5432
+          protocol: TCP
+    # Keycloak.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 5432
+          protocol: TCP

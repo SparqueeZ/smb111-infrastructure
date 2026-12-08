@@ -1,0 +1,38 @@
+---
+# Lot 7 — NetworkPolicies des namespaces applicatifs (kubernetes/networking/network-policies.yaml).
+# Refus par défaut des flux entrants dans emarge, identity, data et monitoring, puis ouvertures
+# explicites. Les contrôles vérifient que les services passent toujours par Traefik.
+# Preuve du refus depuis un namespace tiers : docs/captures/lot7-networkpolicies.txt.
+- name: NetworkPolicies
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  tasks:
+    - name: Appliquer les NetworkPolicies
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/networking/network-policies.yaml') | from_yaml_all | list }}"
+      tags: [netpol]
+
+- name: Contrôler les services après cloisonnement
+  hosts: control_plane
+  tasks:
+    # Magasin système d'Odin : racine Asgard (14_keycloak.yml).
+    - name: Keycloak répond par Traefik
+      ansible.builtin.uri:
+        url: "{{ k8s_oidc_issuer }}/.well-known/openid-configuration"
+      tags: [netpol, check]
+
+    - name: La SPA Émarge répond par Traefik
+      ansible.builtin.uri:
+        url: "https://{{ emarge_hostname }}/config.js"
+      tags: [netpol, check]
+
+    # 401 et non 502/504 : la requête a atteint un pod de l'API.
+    - name: L'API Émarge répond par Traefik
+      ansible.builtin.uri:
+        url: "https://{{ emarge_hostname }}/api/me"
+        status_code: 401
+      tags: [netpol, check]

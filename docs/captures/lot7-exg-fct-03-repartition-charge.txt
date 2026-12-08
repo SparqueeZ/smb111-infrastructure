@@ -1,0 +1,66 @@
+# Lot 7 — répartition de charge entre les réplicas de l'API Émarge (EXG FCT 03)
+# 2026-12-08 13:24:26 CET — poste de Baptiste (WSL), VPN NetBird, par Traefik : https://emarge.asgard.internal
+# Requêtes authentifiées (jeton Keycloak de demo-formateur, client emarge, non reproduit).
+# Chaque requête porte X-Request-Id fct03-132426-NN : l'API le reprend dans son journal d'accès.
+# Heures : poste en CET ; journaux de l'API en UTC (suffixe Z), soit CET moins 1 h.
+
+## Réplicas en service
+$ kubectl get pods -n emarge -l app.kubernetes.io/name=emarge-api -o wide
+  NAME                          READY   STATUS    RESTARTS   AGE     IP              NODE         NOMINATED NODE   READINESS GATES
+  emarge-api-65f979bdb9-2lz5z   1/1     Running   0          9m52s   10.244.82.93    tyr-wk-02    <none>           <none>
+  emarge-api-65f979bdb9-zglj8   1/1     Running   0          9m52s   10.244.24.220   thor-wk-01   <none>           <none>
+
+## 1. Vingt requêtes successives — pod qui a répondu (en-tête X-Served-By)
+  13:24:27.000  fct03-132426-01  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:27.189  fct03-132426-02  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:27.354  fct03-132426-03  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:27.488  fct03-132426-04  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:27.649  fct03-132426-05  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:27.801  fct03-132426-06  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:28.003  fct03-132426-07  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:28.162  fct03-132426-08  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:28.316  fct03-132426-09  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:28.457  fct03-132426-10  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:28.667  fct03-132426-11  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:28.794  fct03-132426-12  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:28.926  fct03-132426-13  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:29.050  fct03-132426-14  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:29.176  fct03-132426-15  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:29.308  fct03-132426-16  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:29.427  fct03-132426-17  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:29.559  fct03-132426-18  HTTP 200  emarge-api-65f979bdb9-zglj8
+  13:24:29.686  fct03-132426-19  HTTP 200  emarge-api-65f979bdb9-2lz5z
+  13:24:29.826  fct03-132426-20  HTTP 200  emarge-api-65f979bdb9-2lz5z
+
+## 2. Les mêmes requêtes dans le journal de chaque pod
+$ kubectl logs -n emarge emarge-api-65f979bdb9-2lz5z | grep fct03-132426    # nœud tyr-wk-02
+  2026-12-08T12:24:27.552Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-03  GET /api/me  HTTP 200  3 ms
+  2026-12-08T12:24:27.699Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-04  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:28.224Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-07  GET /api/me  HTTP 200  0 ms
+  2026-12-08T12:24:28.385Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-08  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:28.914Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-11  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.042Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-12  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.434Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-15  GET /api/me  HTTP 200  0 ms
+  2026-12-08T12:24:29.571Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-16  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.961Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-19  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:30.100Z  pod=emarge-api-65f979bdb9-2lz5z  req.id=fct03-132426-20  GET /api/me  HTTP 200  1 ms
+  → 10 requêtes de la série dans ce pod
+
+$ kubectl logs -n emarge emarge-api-65f979bdb9-zglj8 | grep fct03-132426    # nœud thor-wk-01
+  2026-12-08T12:24:27.184Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-01  GET /api/me  HTTP 200  3 ms
+  2026-12-08T12:24:27.389Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-02  GET /api/me  HTTP 200  0 ms
+  2026-12-08T12:24:27.862Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-05  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:28.020Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-06  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:28.546Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-09  GET /api/me  HTTP 200  0 ms
+  2026-12-08T12:24:28.691Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-10  GET /api/me  HTTP 200  0 ms
+  2026-12-08T12:24:29.182Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-13  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.310Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-14  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.698Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-17  GET /api/me  HTTP 200  1 ms
+  2026-12-08T12:24:29.831Z  pod=emarge-api-65f979bdb9-zglj8  req.id=fct03-132426-18  GET /api/me  HTTP 200  1 ms
+  → 10 requêtes de la série dans ce pod
+
+## 3. Rafale : 200 requêtes, 10 en parallèle — répartition
+      100 emarge-api-65f979bdb9-2lz5z
+      100 emarge-api-65f979bdb9-zglj8
+
+# Fin : 2026-12-08 13:24:35 CET

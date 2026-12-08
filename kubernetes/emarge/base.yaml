@@ -1,0 +1,134 @@
+---
+# Émarge, namespace emarge (ansible-playbook 18_emarge.yml) : configuration, certificat,
+# Services et exposition. Les Deployments (deployments.yaml) et le Job de migration
+# (migration.yaml) sont appliqués ensuite, dans cet ordre.
+#
+# Secrets : emarge-db (username, password) et emarge-app (QR_HMAC_KEY), créés par
+# 12_secrets.yml depuis le vault. Aucun secret dans ce dossier.
+
+# Paramètres non sensibles, communs à l'API et au Job de migration.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: emarge-config
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: emarge
+data:
+  AUTH_MODE: oidc
+  OIDC_ISSUER: "{{ k8s_oidc_issuer }}"
+  OIDC_AUDIENCE: emarge
+  OIDC_CLIENT_ID: emarge
+  # Base emarge du PostgreSQL de D-05 (compte et base créés par 13_postgres.yml).
+  PGHOST: postgres.data.svc.cluster.local
+  PGPORT: "5432"
+  PGDATABASE: emarge
+  APP_TIMEZONE: Europe/Paris
+  LOG_LEVEL: info
+  # Racine Asgard (E7) : l'API lit les clés JWKS sur https://auth.asgard.internal, dont le
+  # certificat est signé par la PKI interne. Node l'ajoute à ses autorités de confiance.
+  NODE_EXTRA_CA_CERTS: /etc/asgard/ca.crt
+---
+# Racine Asgard publique (docs/security/asgard-root-ca.crt), montée dans les pods de l'API.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: asgard-root-ca
+  namespace: emarge
+  labels:
+    app.kubernetes.io/part-of: emarge
+data:
+  ca.crt: |
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/../docs/security/asgard-root-ca.crt') | indent(4) }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: emarge
+  namespace: emarge
+spec:
+  secretName: emarge-tls
+  commonName: "{{ emarge_hostname }}"
+  dnsNames: ["{{ emarge_hostname }}"]
+  issuerRef:
+    name: asgard-ca
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: emarge-api
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-api
+    app.kubernetes.io/part-of: emarge
+spec:
+  selector:
+    app.kubernetes.io/name: emarge-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+    # Sondes et métriques : jamais publié par Traefik (métriques : lot 8).
+    - name: management
+      port: 8081
+      targetPort: management
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: emarge-web
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-web
+    app.kubernetes.io/part-of: emarge
+spec:
+  selector:
+    app.kubernetes.io/name: emarge-web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# En-têtes de sécurité posés par Traefik (brief §4). Le CSP viendra après la recette dans un
+# navigateur : il doit autoriser Keycloak, la caméra (scan du QR) et le canevas de signature.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: security-headers
+  namespace: emarge
+spec:
+  headers:
+    stsSeconds: 31536000
+    contentTypeNosniff: true
+    frameDeny: true
+    referrerPolicy: same-origin
+    # Caméra pour le scan du QR code (apprenant), rien d'autre.
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()"
+---
+# Hôte unique (décision D6 du brief, pas de CORS) : /api vers l'API, le reste vers la SPA.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: emarge
+  namespace: emarge
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`{{ emarge_hostname }}`) && PathPrefix(`/api`)
+      kind: Rule
+      middlewares:
+        - name: security-headers
+      services:
+        - name: emarge-api
+          port: 8000
+    - match: Host(`{{ emarge_hostname }}`)
+      kind: Rule
+      middlewares:
+        - name: security-headers
+      services:
+        - name: emarge-web
+          port: 8080
+  tls:
+    secretName: emarge-tls

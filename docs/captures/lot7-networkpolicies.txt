@@ -1,0 +1,58 @@
+# Lot 7 — NetworkPolicies : refus par défaut des flux entrants, ouvertures explicites
+# 2026-12-08 14:10:55 CET — poste de Baptiste (WSL), VPN NetBird, kubeconfig d'administration
+# Règles : kubernetes/networking/network-policies.yaml, appliquées par ansible/19_network_policies.yml
+
+## État avant application (14:08:17), pods jetables :
+  default  pg_isready -h postgres.data.svc.cluster.local                 → accepting connections
+  default  TCP emarge-api.emarge:8000        → ouvert
+  default  TCP keycloak.identity:80          → ouvert
+  emarge   pg_isready (pod sans label applicatif) → accepting connections
+
+## Règles en place
+$ kubectl get networkpolicy -A
+  NAMESPACE    NAME                         POD-SELECTOR                        AGE
+  data         applications-vers-postgres   app.kubernetes.io/name=postgres     84s
+  data         depuis-monitoring            <none>                              84s
+  data         refus-entrant-par-defaut     <none>                              84s
+  emarge       depuis-monitoring            <none>                              84s
+  emarge       refus-entrant-par-defaut     <none>                              84s
+  emarge       traefik-vers-api             app.kubernetes.io/name=emarge-api   84s
+  emarge       traefik-vers-web             app.kubernetes.io/name=emarge-web   84s
+  identity     depuis-monitoring            <none>                              84s
+  identity     refus-entrant-par-defaut     <none>                              84s
+  identity     traefik-vers-keycloak        app.kubernetes.io/name=keycloak     84s
+  monitoring   depuis-monitoring            <none>                              84s
+  monitoring   refus-entrant-par-defaut     <none>                              84s
+
+## 1. Namespace tiers (default) : PostgreSQL, API et Keycloak injoignables
+$ kubectl run -n default … -- pg_isready -h postgres.data.svc.cluster.local -t 5
+  postgres.data.svc.cluster.local:5432 - no response
+  code retour 2 (0 = accepte, 2 = aucune réponse)
+$ kubectl run -n default … -- connexion TCP emarge-api.emarge:8000, keycloak.identity:80
+  emarge-api.emarge.svc.cluster.local/8000 : refusé (délai dépassé)
+  keycloak.identity.svc.cluster.local/80 : refusé (délai dépassé)
+
+## 2. Pod quelconque du namespace emarge : PostgreSQL refusé (seuls l'API et le Job y ont droit)
+  postgres.data.svc.cluster.local:5432 - no response
+  code retour 2
+
+## 3. Nouvelles connexions depuis les vrais pods : autorisées
+$ kubectl exec -n emarge emarge-api-65f979bdb9-2lz5z -- node (connexion TCP neuve vers postgres.data.svc.cluster.local:5432)
+  connexion établie
+$ kubectl exec -n identity keycloak-6fd7fdfd7b-cvkl4 -- bash (connexion TCP neuve vers postgres.data.svc.cluster.local:5432)
+  connexion établie
+
+## 4. Services publiés par Traefik
+  https://auth.asgard.internal/realms/asgard/.well-known/openid-configuration HTTP 200
+  https://emarge.asgard.internal/                                             HTTP 200
+  https://emarge.asgard.internal/config.js                                    HTTP 200
+  https://emarge.asgard.internal/api/me                                       HTTP 401
+  (/api/me sans jeton : 401 attendu, la requête a atteint l'API)
+
+## 5. Parcours authentifié après application (jetons Keycloak réels, client emarge)
+  demo-gestionnaire : {"identifiant":"demo-gestionnaire","prenom":"Démo","nom":"Gestionnaire","roles":["gestionnaire"],"role":"gestionnai
+  demo-formateur : {"identifiant":"demo-formateur","prenom":"Démo","nom":"Formateur","roles":["formateur"],"role":"formateur","authMod
+  demo-apprenant : {"identifiant":"demo-apprenant","prenom":"Démo","nom":"Apprenant","roles":["apprenant"],"role":"apprenant","authMod
+  demo-lecteur : {"error":"forbidden","message":"Ce compte n'a pas accès à Émarge. Adressez-vous au centre de formation."} [403]
+
+# Fin : 2026-12-08 14:11:35 CET

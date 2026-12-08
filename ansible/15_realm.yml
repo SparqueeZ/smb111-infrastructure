@@ -160,18 +160,32 @@
         attributes:
           pkce.code.challenge.method: S256
           post.logout.redirect.uris: "+"
-        # Groupes de l'utilisateur dans les jetons (noms courts, sans le chemin /).
-        protocol_mappers:
-          - name: groups
-            protocol: openid-connect
-            protocolMapper: oidc-group-membership-mapper
-            config:
-              claim.name: groups
-              full.path: "false"
-              id.token.claim: "true"
-              access.token.claim: "true"
-              userinfo.token.claim: "true"
-              introspection.token.claim: "true"
+        # groups : groupes de l'utilisateur dans les jetons (noms courts, sans le chemin /).
+        # audience : client_id dans l'aud du jeton d'accès, si access_token_audience (platform.yml).
+        protocol_mappers: >-
+          {{ [keycloak_mapper_groups]
+             + ([keycloak_mapper_audience | combine({'name': 'audience-' ~ item.client_id,
+                 'config': keycloak_mapper_audience.config | combine({'included.client.audience': item.client_id})})]
+                if item.access_token_audience | default(false) else []) }}
+      vars:
+        keycloak_mapper_groups:
+          name: groups
+          protocol: openid-connect
+          protocolMapper: oidc-group-membership-mapper
+          config:
+            claim.name: groups
+            full.path: "false"
+            id.token.claim: "true"
+            access.token.claim: "true"
+            userinfo.token.claim: "true"
+            introspection.token.claim: "true"
+        keycloak_mapper_audience:
+          protocol: openid-connect
+          protocolMapper: oidc-audience-mapper
+          config:
+            access.token.claim: "true"
+            id.token.claim: "false"
+            introspection.token.claim: "true"
       loop: "{{ keycloak_clients }}"
       loop_control:
         label: "{{ item.client_id }}"
@@ -282,3 +296,35 @@
       loop: "{{ keycloak_logins.results }}"
       loop_control:
         label: "{{ item.item.username }} : {{ (item.stdout | from_json).groups }}"
+
+    # Client emarge : public (aucun secret envoyé) ; l'API Émarge vérifie le jeton d'accès.
+    - name: Se connecter au client emarge avec les comptes Émarge (PKCE, sans secret)
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../scripts/verifier-oidc.py {{ item.username }}
+          --issuer {{ k8s_oidc_issuer }} --client emarge
+          --redirect-uri https://emarge.{{ asgard_domain }}/ --access-token
+        executable: python3
+      environment:
+        KC_PASSWORD: "{{ vault_keycloak_demo_passwords[item.username] }}"
+      register: emarge_logins
+      changed_when: false
+      # Seulement les comptes membres d'un groupe emarge-* (demo-lecteur n'en a aucun).
+      when: item.groups | select('match', 'emarge-') | list | length > 0
+      loop: "{{ keycloak_demo_users }}"
+      loop_control:
+        label: "{{ item.username }}"
+
+    - name: Contrôler l'audience et les groupes des jetons d'accès emarge
+      ansible.builtin.assert:
+        that:
+          - claims.iss == k8s_oidc_issuer
+          - claims.azp == 'emarge'
+          - "'emarge' in ([claims.aud] if claims.aud is string else claims.aud)"
+          - claims.groups | sort == item.item.groups | sort
+        quiet: true
+      vars:
+        claims: "{{ item.stdout | from_json }}"
+      loop: "{{ emarge_logins.results | rejectattr('skipped', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item.username }} : aud={{ (item.stdout | from_json).aud }}"
