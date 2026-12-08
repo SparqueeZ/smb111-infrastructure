@@ -2,7 +2,8 @@
 # Lot 8 — supervision : kube-prometheus-stack dans le namespace monitoring.
 # Prérequis :
 #   - 21_metriques_control_plane.yml (métriques du control plane ouvertes) ;
-#   - 12_secrets.yml avec vault_grafana_admin_password (Secret grafana-admin) ;
+#   - 12_secrets.yml : Secrets grafana-admin (vault_grafana_admin_password) et grafana-oidc
+#     (vault_keycloak_client_secrets.grafana) ;
 #   - 19_network_policies.yml (traefik-vers-grafana).
 # Valeurs : kubernetes/monitoring/kube-prometheus-stack-values.yaml (gabarit Jinja).
 - name: Supervision
@@ -19,22 +20,55 @@
       kubeconfig: /etc/kubernetes/admin.conf
       binary_path: /usr/local/bin/helm
   tasks:
-    - name: Lire le Secret du compte admin de Grafana
+    - name: Lire les Secrets de Grafana
       kubernetes.core.k8s_info:
         kind: Secret
         namespace: monitoring
-        name: grafana-admin
-      register: grafana_admin_secret
-      tags: [monitoring]
+        name: "{{ item }}"
+      register: grafana_secrets
+      loop: [grafana-admin, grafana-oidc]
+      tags: [monitoring, grafana]
 
-    - name: Exiger le Secret du compte admin de Grafana
+    - name: Exiger les Secrets de Grafana
       ansible.builtin.assert:
-        that: grafana_admin_secret.resources | length == 1
+        that: item.resources | length == 1
         fail_msg: >-
-          Secret monitoring/grafana-admin absent : ajouter vault_grafana_admin_password au vault,
-          puis lancer ansible-playbook 12_secrets.yml.
+          Secret monitoring/{{ item.item }} absent : vérifier vault_grafana_admin_password et
+          vault_keycloak_client_secrets.grafana dans le vault, puis lancer ansible-playbook 12_secrets.yml.
         quiet: true
-      tags: [monitoring]
+      loop: "{{ grafana_secrets.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      tags: [monitoring, grafana]
+
+    # Avant le chart : le pod Grafana monte le ConfigMap de la racine Asgard.
+    - name: Exposer Grafana par Traefik
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/grafana.yaml') | from_yaml_all | list }}"
+      tags: [monitoring, grafana]
+
+    # Tableaux de bord versionnés : un ConfigMap par fichier JSON, chargé par le sidecar de
+    # Grafana (label grafana_dashboard=1). Lu tel quel (lookup file) : les {{ }} des légendes
+    # appartiennent à Grafana, pas à Jinja.
+    - name: Publier les tableaux de bord versionnés
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "tableau-{{ item | basename | splitext | first }}"
+            namespace: monitoring
+            labels:
+              grafana_dashboard: "1"
+              app.kubernetes.io/part-of: asgard
+          data: "{{ {item | basename: lookup('ansible.builtin.file', item)} }}"
+      with_fileglob:
+        - "{{ playbook_dir }}/../kubernetes/monitoring/dashboards/*.json"
+      loop_control:
+        label: "{{ item | basename }}"
+      tags: [monitoring, grafana, dashboards]
 
     - name: Déployer kube-prometheus-stack
       kubernetes.core.helm:
@@ -46,12 +80,6 @@
         values: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/kube-prometheus-stack-values.yaml') | from_yaml }}"
         wait: true
         timeout: 10m
-      tags: [monitoring]
-
-    - name: Exposer Grafana par Traefik
-      kubernetes.core.k8s:
-        state: present
-        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/grafana.yaml') | from_yaml_all | list }}"
       tags: [monitoring, grafana]
 
     - name: Attendre le certificat de Grafana
@@ -141,3 +169,61 @@
     - name: Grafana répond par Traefik
       ansible.builtin.uri:
         url: "https://{{ grafana_hostname }}/api/health"
+
+    # Compte admin local (compte de secours) : seul compte utilisable sans navigateur ni MFA.
+    # Le sidecar puis le fournisseur de fichiers (30 s) chargent le tableau.
+    - name: Le tableau de bord des exigences est chargé
+      ansible.builtin.uri:
+        url: "https://{{ grafana_hostname }}/api/dashboards/uid/asgard-exigences"
+        url_username: admin
+        url_password: "{{ vault_grafana_admin_password }}"
+        force_basic_auth: true
+      register: grafana_tableau
+      until: grafana_tableau.status == 200
+      retries: 12
+      delay: 10
+      no_log: true
+      tags: [dashboards]
+
+# Connexion par Keycloak et droits (tâche « Grafana ») : k8s-admins → Admin, autres → Viewer.
+# Un Viewer ne peut pas enregistrer de tableau de bord (403). demo-admin est soumis à la MFA :
+# sans son secret TOTP dans le vault, la connexion s'arrête au code (code retour 2 du script).
+- name: Contrôler la connexion à Grafana par Keycloak
+  hosts: control_plane
+  gather_facts: false
+  tags: [monitoring, grafana, check]
+  vars:
+    grafana_comptes_controle:
+      - {username: demo-lecteur, role: Viewer}
+      - {username: demo-apprenant, role: Viewer}
+      - {username: demo-admin, role: Admin}
+    keycloak_totp_secrets: "{{ vault_keycloak_demo_totp_secrets | default({}) }}"
+  tasks:
+    - name: Se connecter à Grafana par Keycloak et tenter d'enregistrer un tableau de bord
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../scripts/verifier-grafana.py {{ item.username }} --grafana https://{{ grafana_hostname }}"
+        executable: python3
+      environment:
+        KC_PASSWORD: "{{ vault_keycloak_demo_passwords[item.username] }}"
+        KC_TOTP_SECRET: "{{ keycloak_totp_secrets[item.username] | default('') }}"
+      register: grafana_logins
+      changed_when: false
+      failed_when: grafana_logins.rc != grafana_rc_attendu | int
+      vars:
+        grafana_rc_attendu: >-
+          {{ 2 if (item.username in (keycloak_demo_users | selectattr('groups', 'contains', keycloak_mfa_groups[0])
+                                     | map(attribute='username') | list)
+                   and not keycloak_totp_secrets[item.username] | default(''))
+             else 0 }}
+      loop: "{{ grafana_comptes_controle }}"
+      loop_control:
+        label: "{{ item.username }}"
+
+    - name: Contrôler le rôle donné par Grafana
+      ansible.builtin.assert:
+        that: (item.stdout | from_json).organisations.values() | list == [item.item.role]
+        fail_msg: "{{ item.item.username }} : {{ item.stdout }}"
+        quiet: true
+      loop: "{{ grafana_logins.results | selectattr('rc', 'equalto', 0) | list }}"
+      loop_control:
+        label: "{{ item.stdout | trim }}"

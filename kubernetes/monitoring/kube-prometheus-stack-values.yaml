@@ -55,8 +55,13 @@ alertmanager:
 
 # --- Grafana ---
 # Sans volume : tableaux de bord et sources de données viennent du chart et de ConfigMaps.
-# Compte admin depuis le Secret grafana-admin (12_secrets.yml, vault). Exposé par Traefik
-# (kubernetes/monitoring/grafana.yaml) ; connexion Keycloak : tâche « Grafana » (§9.2).
+# Les comptes Keycloak sont recréés à leur connexion, rôle compris.
+# Exposé par Traefik (kubernetes/monitoring/grafana.yaml).
+#
+# Connexion par Keycloak (client confidentiel grafana du realm asgard, PKCE S256) :
+#   groupe k8s-admins → Admin, tout autre compte du realm → Viewer, recalculé à chaque connexion.
+# Le compte admin local (Secret grafana-admin, vault) reste le compte de secours si Keycloak
+# est indisponible, sur le même modèle que le kubeconfig d'administration (D-10).
 grafana:
   admin:
     existingSecret: grafana-admin
@@ -64,9 +69,41 @@ grafana:
     passwordKey: admin-password
   persistence:
     enabled: false
+  # Secret du client (12_secrets.yml, vault_keycloak_client_secrets.grafana).
+  envValueFrom:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      secretKeyRef:
+        name: grafana-oidc
+        key: client-secret
+  # Racine Asgard : Grafana appelle lui-même Keycloak (échange du code, userinfo).
+  extraConfigmapMounts:
+    - name: asgard-ca
+      mountPath: /etc/asgard
+      configMap: asgard-root-ca
+      readOnly: true
   grafana.ini:
     server:
       root_url: "https://{{ grafana_hostname }}"
+    auth:
+      # Déconnexion Grafana = déconnexion Keycloak (sinon la session SSO reconnecte aussitôt).
+      signout_redirect_url: >-
+        {{ k8s_oidc_issuer }}/protocol/openid-connect/logout?client_id=grafana&post_logout_redirect_uri={{ ('https://' ~ grafana_hostname ~ '/login/generic_oauth') | urlencode }}
+    auth.generic_oauth:
+      enabled: true
+      name: Keycloak (Asgard)
+      client_id: grafana
+      scopes: openid profile email
+      use_pkce: true
+      allow_sign_up: true
+      auth_url: "{{ k8s_oidc_issuer }}/protocol/openid-connect/auth"
+      token_url: "{{ k8s_oidc_issuer }}/protocol/openid-connect/token"
+      api_url: "{{ k8s_oidc_issuer }}/protocol/openid-connect/userinfo"
+      tls_client_ca: /etc/asgard/ca.crt
+      login_attribute_path: preferred_username
+      name_attribute_path: name
+      # groups : mapper de groupes du realm (15_realm.yml), noms courts.
+      role_attribute_path: "contains(groups[*], 'k8s-admins') && 'Admin' || 'Viewer'"
+      role_attribute_strict: true
   resources:
     requests:
       cpu: 50m
