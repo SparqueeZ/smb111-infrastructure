@@ -1,0 +1,25 @@
+---
+# Géré par Ansible (04_control_plane.yml, 16_oidc_kubernetes.yml). Ne pas modifier sur le nœud.
+# Authentification structurée de kube-apiserver (--authentication-config), décision D-10.
+# Le fichier est relu à chaud par l'apiserver : modifier l'émetteur ne demande pas de redémarrage.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+  - issuer:
+      url: "{{ k8s_oidc_issuer }}"
+      audiences:
+        - "{{ k8s_oidc_client_id }}"
+      # Racine Asgard (docs/security/asgard-root-ca.crt) : vérifie le certificat de auth.asgard.internal.
+      certificateAuthority: |
+        {{ lookup('ansible.builtin.file', playbook_dir ~ '/../docs/security/asgard-root-ca.crt') | indent(8) }}
+    claimMappings:
+      username:
+        claim: preferred_username
+        prefix: "{{ k8s_oidc_prefix }}"
+      groups:
+        claim: groups
+        prefix: "{{ k8s_oidc_prefix }}"
+    claimValidationRules:
+      # Refuse un jeton sans nom d'utilisateur.
+      - expression: "has(claims.preferred_username) && claims.preferred_username != ''"
+        message: preferred_username manquant

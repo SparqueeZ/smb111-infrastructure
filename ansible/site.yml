@@ -35,3 +35,12 @@
 
 - name: PostgreSQL
   ansible.builtin.import_playbook: 13_postgres.yml
+
+- name: Keycloak
+  ansible.builtin.import_playbook: 14_keycloak.yml
+
+- name: Realm asgard
+  ansible.builtin.import_playbook: 15_realm.yml
+
+- name: Authentification Kubernetes par Keycloak
+  ansible.builtin.import_playbook: 16_oidc_kubernetes.yml

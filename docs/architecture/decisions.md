@@ -12,6 +12,8 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-06 | DNS interne : dnsmasq sur Odin, zone `asgard.internal` | 01/12/2026 | adoptée |
 | D-07 | Versions des composants de plateforme et compatibilité Kubernetes 1.37 | 01/12/2026 | adoptée |
 | D-08 | ACL Heimdall : entrées et sorties du tier limitées, une plage par règle | 02/12/2026 | adoptée |
+| D-09 | Keycloak 26.8.2 : manifeste sans chart, une réplique, realm décrit par Ansible | 03/12/2026 | adoptée |
+| D-10 | Kubernetes authentifie par Keycloak : AuthenticationConfiguration, préfixe `oidc:`, RBAC par groupe | 03/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -130,7 +132,9 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 | cert-manager | v1.21.3 | page de support : Kubernetes **1.33 à 1.36** ; la 1.37 n'y figure pas. Fonctionne (chaîne et certificats émis). La 1.22 est en alpha |
 | local-path-provisioner | v0.0.37 | fonctionne |
 | PostgreSQL | 18.7 | indépendant de la version de Kubernetes |
-| kube-prometheus-stack, Keycloak | | à relever au déploiement (lots 6 et 8) |
+| Keycloak | 26.8.2 (image `quay.io/keycloak/keycloak`) | relevé du 03/12/2026 : indépendant de la version de Kubernetes ; manifeste écrit à la main, sans chart (D-09) ; fonctionne |
+| kube-apiserver, authentification OIDC | 1.37.2 | `AuthenticationConfiguration` en `apiserver.config.k8s.io/v1` ; fonctionne (D-10) |
+| kube-prometheus-stack | | à relever au déploiement (lot 8) |
 
 **Décision.** Garder Kubernetes 1.37 et cert-manager 1.21.3. Revoir cert-manager à la publication de la 1.22.
 
@@ -157,3 +161,91 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 - Le scan de ports seul ne prouve rien : seuls les ports redirigés répondaient déjà, et le lab bloque lui-même plusieurs sorties (22, 53 et 853 vers Internet).
 - Non vérifié : le filtrage par source de 80 et 443. Le load balancer tourne sur le routeur et l'ACL pourrait ne pas s'y appliquer. Aucun poste hors des plages autorisées n'a pu tester.
 - L'accès depuis le réseau de l'école (10.0.40.0/23) n'a pas été retesté après l'attachement.
+
+## D-09 — Keycloak
+
+**Décision.** **Keycloak 26.8.2** tourne avec l'image officielle `quay.io/keycloak/keycloak`, dans le namespace `identity`.
+- Déploiement : un manifeste versionné (`kubernetes/keycloak/keycloak.yaml`), appliqué par `ansible/14_keycloak.yml`.
+- **Une réplique**, avec un cache local. Base `keycloak` du PostgreSQL de D-05.
+- Adresse : `https://auth.asgard.internal`, publiée par Traefik. Le certificat est émis par la racine Asgard.
+- Le realm `asgard` est entièrement décrit par Ansible : `ansible/15_realm.yml`, variables dans `group_vars/all/platform.yml`, secrets dans le vault. Aucun export de realm n'est versionné.
+
+**Contenu du realm.**
+
+| Élément | Valeur |
+|---|---|
+| Groupes | `k8s-admins`, `k8s-lecteurs`, `emarge-gestionnaires`, `emarge-formateurs`, `emarge-apprenants` |
+| Clients | `kubernetes` : public, PKCE, retour sur `localhost:8000` et `18000`. `emarge` et `grafana` : confidentiels, secrets dans le vault, prêts pour les lots 7 et 8 |
+| Groupes dans les jetons | revendication `groups`, noms courts sans `/` |
+| Comptes de démonstration | `demo-admin` (k8s-admins, emarge-gestionnaires), `demo-lecteur` (k8s-lecteurs), `demo-gestionnaire`, `demo-formateur`, `demo-apprenant` |
+| Politique | mots de passe d'au moins 12 caractères, protection contre la force brute (5 essais), inscription fermée, jetons d'accès de 5 min |
+| Journal | connexions et actions d'administration, gardées 30 jours |
+
+**Raisons.**
+- Manifeste plutôt que chart : quatre objets suffisent (Deployment, Service, Certificate, IngressRoute). Le manifeste se lit en entier et ne dépend d'aucun dépôt de charts.
+- Une seule réplique : PostgreSQL est déjà unique (D-05). Deux répliques demanderaient un cache distribué entre pods, sans vrai gain de disponibilité.
+- Realm décrit par Ansible plutôt qu'importé : un export JSON contient des secrets et des identifiants internes. Les modules Ansible rejouent l'état voulu et corrigent les écarts.
+
+**Protection de l'administration.**
+- Le compte d'amorçage `admin` (mot de passe dans le vault) sert seulement au premier passage. Il crée le client de service `ansible` du realm master, puis il est **désactivé**. On ne le supprime pas : Keycloak le recréerait au redémarrage.
+- Ensuite, les playbooks s'authentifient avec le client `ansible` (client_credentials, secret dans le vault).
+- Chaque membre de l'équipe a un compte nominatif dans le realm master, avec le rôle `admin`. Son mot de passe initial est temporaire.
+
+**Constats de mise en œuvre (03/12/2026).**
+- Les modules `community.general.keycloak_*` ont quitté community.general (version 14). Ils sont maintenant dans la collection **`middleware_automation.keycloak`** (3.1.3), ajoutée à `requirements.yml`.
+- Keycloak 26.8 refuse, sur l'API d'administration, tout jeton sans le scope **`kc-admin-api`** (HTTP 401 « Token is missing the required admin API scope »). `admin-cli` le reçoit d'office, pas un client de service. On l'a donc ajouté aux scopes par défaut du client `ansible`, avec `client_scopes_behavior: idempotent`. Un simple mappeur d'audience ne suffit pas.
+- Sur un realm neuf, Keycloak écrit 5 attributs à la première mise à jour, donc le second passage donnait `changed=1`. Ces valeurs sont maintenant déclarées dans le playbook : `changed=0` dès le second passage.
+
+**Vérification.** On a supprimé le namespace `identity` et la base `keycloak`, puis tout reconstruit : état identique en moins de 2 minutes. Capture : [lot6-realm-reproductible.txt](../captures/lot6-realm-reproductible.txt).
+
+**Limites acceptées.**
+- Keycloak est un point de défaillance unique pour les **nouvelles** connexions (Kubernetes, Émarge, Grafana). Les jetons déjà émis restent valables jusqu'à leur expiration.
+- Pas de serveur de courriel : pas de réinitialisation de mot de passe en libre-service ni de vérification d'adresse.
+- Reconstruire le realm remet les mots de passe des administrateurs nominatifs à leur valeur initiale temporaire.
+
+## D-10 — Authentification Kubernetes par Keycloak
+
+**Décision.** kube-apiserver accepte les jetons du realm `asgard` grâce à l'**authentification structurée**.
+- Paramètre `--authentication-config`, fichier `AuthenticationConfiguration` v1 dans `/etc/kubernetes/authn/`.
+- Émetteur : `https://auth.asgard.internal/realms/asgard`. Audience : le client `kubernetes`.
+- Le nom d'utilisateur vient de `preferred_username` et les groupes de `groups`, tous les deux préfixés par **`oidc:`**.
+
+Les droits sont donnés par groupe :
+
+| Groupe Keycloak | Sujet RBAC | ClusterRole |
+|---|---|---|
+| `k8s-admins` | `oidc:k8s-admins` | `cluster-admin` |
+| `k8s-lecteurs` | `oidc:k8s-lecteurs` | `view` |
+
+Sur le poste, `kubectl` obtient le jeton par **kubelogin** (`kubectl oidc-login`, flux d'autorisation avec PKCE). Le kubeconfig est produit par `ansible/17_kubeconfig_oidc.yml` et ne contient aucun secret.
+
+**Raisons.**
+- Authentification structurée plutôt que les anciens paramètres `--oidc-*` :
+  - l'apiserver relit le fichier à chaud, donc changer l'émetteur ou les règles ne le redémarre pas ;
+  - le fichier accepte des règles de validation : un jeton sans `preferred_username` est refusé ;
+  - l'autorité de certification est incluse dans le fichier.
+- Préfixe `oidc:` : un compte Keycloak nommé `system:admin`, ou un groupe `system:masters`, ne peut pas se faire passer pour une identité interne du cluster.
+- Droits donnés par groupe, jamais par personne : on ajoute ou on retire un membre dans Keycloak, sans toucher au cluster.
+
+**Application sur un control plane unique.** Une erreur dans le manifeste de l'apiserver coupe l'API. `ansible/16_oidc_kubernetes.yml` procède donc ainsi :
+1. Valider la configuration kubeadm. Avant l'application, le manifeste régénéré à blanc (`--dry-run`) a été comparé à l'actuel : 3 lignes seulement changent (paramètre, volume, point de montage).
+2. Sauvegarder le manifeste hors de `manifests/`.
+3. Régénérer le manifeste avec `kubeadm init phase control-plane apiserver`.
+4. Attendre `/readyz` **et** la présence du paramètre sur le pod miroir. En cas d'échec, restaurer l'ancien manifeste et s'arrêter.
+5. Publier la configuration dans le ConfigMap `kubeadm-config`. Sans cela, la montée de version du lot 9 retirerait le paramètre.
+
+Application du 03/12/2026 : API indisponible environ 55 secondes, pas de retour arrière.
+
+**Vérification.** Capture : [lot6-exg-gen-05-separation-roles.txt](../captures/lot6-exg-gen-05-separation-roles.txt).
+- `demo-lecteur` liste les pods, mais reçoit `Forbidden` s'il veut supprimer un pod ou lire les nœuds.
+- `demo-admin` a tous les droits.
+- Un jeton forgé est refusé (`Unauthorized`).
+
+Après la reconstruction du realm, qui change la clé de signature, l'apiserver a accepté les nouveaux jetons sans intervention : il relit les clés publiques de Keycloak.
+
+**Conséquences.**
+- Le kubeconfig d'administration du lot 4 (`07_kubeconfig.yml`, certificat client `kubernetes-admin`) devient le **compte de secours**, à utiliser si Keycloak est indisponible. Il ne sert plus à l'usage courant.
+- Odin fait confiance à la racine Asgard dans son magasin système (`14_keycloak.yml`) : les modules Ansible et le script de vérification s'exécutent depuis Odin.
+- `04_control_plane.yml` dépose aussi la configuration d'authentification : un cluster recréé démarre directement avec OIDC.
+
+**À vérifier au lot 10.** Lors d'une reconstruction complète, l'apiserver démarre avant Keycloak. Il doit démarrer quand même, puis accepter les jetons dès que Keycloak répond. Ce cas n'a pas été testé.

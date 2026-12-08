@@ -1,0 +1,53 @@
+# Lot 6 — séparation des rôles par Keycloak (EXG GEN 05)
+# 2026-12-03 12:33:54 CET — poste de Romain (WSL), VPN NetBird, kubeconfig OIDC ~/.kube/asgard-oidc.kubeconfig
+# Jetons obtenus par le parcours de connexion Keycloak (scripts/verifier-oidc.py), sans compte d'administration.
+
+## demo-lecteur — revendications du jeton : {"iss": "https://auth.asgard.internal/realms/asgard", "aud": "kubernetes", "preferred_username": "demo-lecteur", "groups": ["k8s-lecteurs"]}
+## 12:33:55
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-lecteur> auth whoami
+  ATTRIBUTE                                           VALUE
+  Username                                            oidc:demo-lecteur
+  Groups                                              [oidc:k8s-lecteurs system:authenticated]
+  Extra: authentication.kubernetes.io/credential-id   [JTI=c89dd81b-2871-f83e-b1a4-84c5aa58e80c]
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-lecteur> get pods -n identity
+  NAME                        READY   STATUS    RESTARTS   AGE
+  keycloak-6fd7fdfd7b-zb9m5   1/1     Running   0          16m
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-lecteur> auth can-i delete pods -n identity
+  no
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-lecteur> delete pod -n preuve-tls -l app=page --dry-run=server
+  Error from server (Forbidden): pods "page-d8fdcd5c4-fxgjf" is forbidden: User "oidc:demo-lecteur" cannot delete resource "pods" in API group "" in the namespace "preuve-tls"
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-lecteur> get nodes
+  Error from server (Forbidden): nodes is forbidden: User "oidc:demo-lecteur" cannot list resource "nodes" in API group "" at the cluster scope
+
+## demo-admin — revendications du jeton : {"iss": "https://auth.asgard.internal/realms/asgard", "aud": "kubernetes", "preferred_username": "demo-admin", "groups": ["emarge-gestionnaires", "k8s-admins"]}
+## 12:33:56
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-admin> auth whoami
+  ATTRIBUTE                                           VALUE
+  Username                                            oidc:demo-admin
+  Groups                                              [oidc:emarge-gestionnaires oidc:k8s-admins system:authenticated]
+  Extra: authentication.kubernetes.io/credential-id   [JTI=5ed497a5-e19e-6ceb-cc3f-fe1d79b0b6af]
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-admin> get pods -n identity
+  NAME                        READY   STATUS    RESTARTS   AGE
+  keycloak-6fd7fdfd7b-zb9m5   1/1     Running   0          16m
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-admin> auth can-i delete pods -n identity
+  yes
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-admin> delete pod -n preuve-tls -l app=page --dry-run=server
+  pod "page-d8fdcd5c4-fxgjf" deleted from preuve-tls namespace (server dry run)
+
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<id_token de demo-admin> get nodes
+  NAME         STATUS   ROLES           AGE   VERSION
+  odin-cp-01   Ready    control-plane   21d   v1.37.2
+  thor-wk-01   Ready    <none>          21d   v1.37.2
+  tyr-wk-02    Ready    <none>          21d   v1.37.2
+
+## Jeton falsifié (signature invalide) — 12:33:58
+$ kubectl --kubeconfig /home/romain/.kube/asgard-oidc.kubeconfig --token=<jeton forgé : en-tête et revendications valides, signature invalide> get nodes
+  error: You must be logged in to the server (Unauthorized)
+

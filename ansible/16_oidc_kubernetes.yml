@@ -1,0 +1,202 @@
+---
+# Lot 6 — authentification Kubernetes par Keycloak (décision D-10).
+# kube-apiserver reçoit --authentication-config (AuthenticationConfiguration, émetteur
+# https://auth.asgard.internal/realms/asgard, client kubernetes), puis les groupes Keycloak
+# sont liés aux rôles RBAC.
+#
+# Un seul control plane : une erreur dans le manifeste de l'apiserver coupe l'API. Le playbook
+# sauvegarde le manifeste, applique, attend /readyz et restaure l'ancien manifeste en cas d'échec.
+- name: OIDC sur kube-apiserver
+  hosts: control_plane
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    k8s_apiserver_manifest: /etc/kubernetes/manifests/kube-apiserver.yaml
+    k8s_manifest_backup_dir: /etc/kubernetes/backup
+  tasks:
+    - name: Créer le répertoire de la configuration d'authentification
+      ansible.builtin.file:
+        path: "{{ k8s_authn_config_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [oidc]
+
+    # Relu à chaud par l'apiserver une fois le paramètre en place : pas de redémarrage.
+    - name: Déposer la configuration d'authentification OIDC
+      ansible.builtin.template:
+        src: authentication-config.yaml.j2
+        dest: "{{ k8s_authn_config_dir }}/authentication-config.yaml"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [oidc]
+
+    - name: Déposer la configuration kubeadm (avec --authentication-config)
+      ansible.builtin.template:
+        src: kubeadm-config.yaml.j2
+        dest: "{{ k8s_kubeadm_config_path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Publier la configuration kubeadm dans le cluster
+      tags: [oidc]
+
+    - name: Valider la configuration kubeadm
+      ansible.builtin.command:
+        argv: [kubeadm, config, validate, --config, "{{ k8s_kubeadm_config_path }}"]
+      changed_when: false
+      tags: [oidc]
+
+    - name: Lire le manifeste actuel de l'apiserver
+      ansible.builtin.slurp:
+        src: "{{ k8s_apiserver_manifest }}"
+      register: k8s_apiserver_current
+      tags: [oidc]
+
+    - name: Appliquer le nouveau manifeste de l'apiserver
+      when: "'--authentication-config=' not in (k8s_apiserver_current.content | b64decode)"
+      tags: [oidc]
+      block:
+        - name: Créer le répertoire des sauvegardes (hors de manifests/, que le kubelet surveille)
+          ansible.builtin.file:
+            path: "{{ k8s_manifest_backup_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Sauvegarder le manifeste de l'apiserver
+          ansible.builtin.copy:
+            src: "{{ k8s_apiserver_manifest }}"
+            dest: "{{ k8s_manifest_backup_dir }}/kube-apiserver.yaml.avant-oidc"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0600"
+            force: false
+
+        - name: Régénérer le manifeste de l'apiserver avec kubeadm
+          ansible.builtin.command:
+            argv: [kubeadm, init, phase, control-plane, apiserver, --config, "{{ k8s_kubeadm_config_path }}"]
+          changed_when: true
+
+        # Le kubelet recrée le pod statique : l'ancien conteneur peut encore répondre quelques
+        # secondes, d'où le contrôle du paramètre sur le pod miroir en plus de /readyz.
+        - name: Attendre l'apiserver redémarré avec --authentication-config
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              kubectl get --raw /readyz &&
+              kubectl -n kube-system get pod kube-apiserver-{{ inventory_hostname }}
+              -o jsonpath='{.spec.containers[0].command}' | grep -q -- --authentication-config=
+            executable: /bin/bash
+          register: k8s_apiserver_ready
+          changed_when: false
+          retries: 36
+          delay: 5
+          until: k8s_apiserver_ready.rc == 0
+
+      rescue:
+        - name: Restaurer le manifeste d'origine
+          ansible.builtin.copy:
+            src: "{{ k8s_manifest_backup_dir }}/kube-apiserver.yaml.avant-oidc"
+            dest: "{{ k8s_apiserver_manifest }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Attendre l'apiserver d'origine
+          ansible.builtin.command:
+            argv: [kubectl, get, --raw, /readyz]
+          register: k8s_apiserver_restored
+          changed_when: false
+          retries: 36
+          delay: 5
+          until: k8s_apiserver_restored.rc == 0
+
+        - name: Signaler l'échec
+          ansible.builtin.fail:
+            msg: >-
+              L'apiserver n'a pas redémarré avec --authentication-config : manifeste d'origine restauré.
+              Journal : sudo crictl ps -a --name kube-apiserver, puis sudo crictl logs <id>.
+
+  handlers:
+    # kubeadm upgrade relit la configuration du ConfigMap kubeadm-config : sans cette mise à jour,
+    # la prochaine montée de version (lot 9) retirerait le paramètre. Exécuté en fin de play,
+    # après le redémarrage de l'apiserver.
+    - name: Publier la configuration kubeadm dans le cluster
+      ansible.builtin.command:
+        argv: [kubeadm, init, phase, upload-config, kubeadm, --config, "{{ k8s_kubeadm_config_path }}"]
+      changed_when: true
+
+- name: RBAC des groupes Keycloak
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  tasks:
+    - name: Lier les groupes Keycloak aux rôles du cluster
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: "oidc-{{ item.group }}"
+            labels:
+              app.kubernetes.io/managed-by: ansible
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: "{{ item.cluster_role }}"
+          subjects:
+            - apiGroup: rbac.authorization.k8s.io
+              kind: Group
+              name: "{{ k8s_oidc_prefix }}{{ item.group }}"
+      loop: "{{ k8s_oidc_rbac }}"
+      loop_control:
+        label: "{{ k8s_oidc_prefix }}{{ item.group }} → {{ item.cluster_role }}"
+      tags: [rbac]
+
+- name: Vérifications RBAC
+  hosts: control_plane
+  become: true
+  tags: [rbac, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Interroger les droits de chaque groupe (kubectl auth can-i)
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - auth
+          - can-i
+          - "{{ item.verb }}"
+          - "{{ item.resource }}"
+          - "--as={{ k8s_oidc_prefix }}test"
+          - "--as-group={{ k8s_oidc_prefix }}{{ item.group }}"
+          - --all-namespaces
+      register: k8s_can_i
+      changed_when: false
+      failed_when: k8s_can_i.stdout not in ['yes', 'no']
+      loop:
+        - {group: k8s-lecteurs, verb: list, resource: pods, expected: "yes"}
+        - {group: k8s-lecteurs, verb: delete, resource: pods, expected: "no"}
+        - {group: k8s-lecteurs, verb: delete, resource: nodes, expected: "no"}
+        - {group: k8s-admins, verb: delete, resource: nodes, expected: "yes"}
+      loop_control:
+        label: "{{ item.group }} {{ item.verb }} {{ item.resource }} : attendu {{ item.expected }}"
+
+    - name: Contrôler les réponses
+      ansible.builtin.assert:
+        that: item.stdout == item.item.expected
+        fail_msg: "{{ item.item.group }} {{ item.item.verb }} {{ item.item.resource }} : {{ item.stdout }}"
+        quiet: true
+      loop: "{{ k8s_can_i.results }}"
+      loop_control:
+        label: "{{ item.item.group }} {{ item.item.verb }} {{ item.item.resource }} : {{ item.stdout }}"

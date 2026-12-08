@@ -1,0 +1,53 @@
+# Lot 6 — test de reproductibilité du realm asgard (tâche « Rendre le realm reproductible »)
+# 2026-12-03 12:34:51 CET — poste de Romain (WSL). Destruction du namespace identity ET de la base keycloak,
+# puis reconstruction par les playbooks seuls (08, 12, 13, 14, 15).
+
+## 12:34:51 État avant
+  realms   : ['asgard', 'master']
+  groupes  : ['emarge-apprenants', 'emarge-formateurs', 'emarge-gestionnaires', 'k8s-admins', 'k8s-lecteurs']
+  comptes  : ['demo-admin', 'demo-apprenant', 'demo-formateur', 'demo-gestionnaire', 'demo-lecteur']
+  clients  : ['emarge', 'grafana', 'kubernetes']
+  admins master : [('admin', 'désactivé'), ('baptiste.dijoux', 'actif'), ('hugo.weymiens', 'actif'), ('nicolas.bazin', 'actif'), ('romain.petit', 'actif')]
+  clé de signature du realm asgard (kid) : ['IAP7Fn5Q9KUh']
+
+## 12:34:52 Destruction
+$ kubectl delete namespace identity --wait=true
+  namespace "identity" deleted
+$ psql : DROP DATABASE keycloak ; DROP ROLE keycloak
+  bases restantes : emarge, postgres
+  namespace identity : Error from server (NotFound): namespaces "identity" not found
+  https://auth.asgard.internal : HTTP 404
+
+## 12:35:04 Reconstruction
+$ ansible-playbook 08_platform.yml
+  odin-cp-01 : ok=4 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+$ ansible-playbook 12_secrets.yml
+  odin-cp-01 : ok=2 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+$ ansible-playbook 13_postgres.yml
+  odin-cp-01 : ok=4 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+$ ansible-playbook 14_keycloak.yml
+  odin-cp-01 : ok=9 changed=1 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0 
+$ ansible-playbook 15_realm.yml
+  odin-cp-01 : ok=13 changed=9 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0 
+
+## 12:36:33 État après
+  realms   : ['asgard', 'master']
+  groupes  : ['emarge-apprenants', 'emarge-formateurs', 'emarge-gestionnaires', 'k8s-admins', 'k8s-lecteurs']
+  comptes  : ['demo-admin', 'demo-apprenant', 'demo-formateur', 'demo-gestionnaire', 'demo-lecteur']
+  clients  : ['emarge', 'grafana', 'kubernetes']
+  admins master : [('admin', 'désactivé'), ('baptiste.dijoux', 'actif'), ('hugo.weymiens', 'actif'), ('nicolas.bazin', 'actif'), ('romain.petit', 'actif')]
+  clé de signature du realm asgard (kid) : ['6ebBuTmFgvbd']
+
+## Contrôles après reconstruction
+$ ansible-playbook 14_keycloak.yml second passage : changed=0    unreachable=0    failed=0
+$ ansible-playbook 15_realm.yml second passage : changed=1    unreachable=0    failed=0
+## 12:37:11 Jeton signé par la nouvelle clé, présenté à l'apiserver (rechargement automatique des clés)
+$ kubectl --token=<id_token de demo-lecteur> auth whoami
+  ATTRIBUTE                                           VALUE
+  Username                                            oidc:demo-lecteur
+  Groups                                              [oidc:k8s-lecteurs system:authenticated]
+  Extra: authentication.kubernetes.io/credential-id   [JTI=e2b44907-87b4-31f7-4296-45e290c6da32]
+
+# Note : le second passage de 15_realm.yml donnait changed=1 (Keycloak écrit 5 attributs par défaut à la première
+# mise à jour d'un realm neuf). Valeurs déclarées dans le playbook le jour même ; contrôle refait :
+# suppression du realm asgard, 15_realm.yml (changed=4), puis deux passages : changed=0.

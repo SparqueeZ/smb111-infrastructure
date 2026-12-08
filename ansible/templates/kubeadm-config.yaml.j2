@@ -1,5 +1,5 @@
 ---
-# Géré par Ansible (04_control_plane.yml). Ne pas modifier sur le nœud.
+# Géré par Ansible (04_control_plane.yml, 16_oidc_kubernetes.yml). Ne pas modifier sur le nœud.
 # Valeurs : group_vars/all/main.yml et host_vars/{{ inventory_hostname }}.yml.
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: InitConfiguration
@@ -28,6 +28,19 @@ apiServer:
     - "{{ node_ip }}"
     # IP d'administration : kubectl depuis le poste, à travers le VPN.
     - "{{ asgard_admin_ip }}"
+{% if k8s_oidc_enabled | default(false) %}
+  # Lot 6 — authentification OIDC par Keycloak (16_oidc_kubernetes.yml, décision D-10).
+  # Le fichier est déposé par 04_control_plane.yml et 16_oidc_kubernetes.yml.
+  extraArgs:
+    - name: authentication-config
+      value: "{{ k8s_authn_config_dir }}/authentication-config.yaml"
+  extraVolumes:
+    - name: authn-config
+      hostPath: "{{ k8s_authn_config_dir }}"
+      mountPath: "{{ k8s_authn_config_dir }}"
+      readOnly: true
+      pathType: DirectoryOrCreate
+{% endif %}
 networking:
   dnsDomain: cluster.local
   podSubnet: "{{ k8s_pod_subnet }}"
