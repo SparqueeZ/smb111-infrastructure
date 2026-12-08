@@ -42,6 +42,7 @@ override.tf.json
 # Ansible
 *.retry
 .ansible/
+ansible/collections/
 vault-password*
 vault_pass*
 .vault-password*

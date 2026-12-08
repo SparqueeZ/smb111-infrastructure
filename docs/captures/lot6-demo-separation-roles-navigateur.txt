@@ -1,0 +1,58 @@
+# Lot 6 — démonstration de la séparation des rôles (EXG GEN 05), parcours de soutenance
+# 2026-12-08 10:55:18 CET — poste de Baptiste (WSL Ubuntu 24.04), VPN NetBird, kubeconfig OIDC ~/.kube/asgard-oidc.kubeconfig
+# Connexion réelle dans le navigateur Windows (kubelogin v1.36.4) ; aucun kubeconfig d'administration utilisé.
+# Les suppressions sont jouées avec --dry-run=server : l'apiserver contrôle les droits (RBAC) sans rien supprimer.
+
+## Compte demo-lecteur — connexion par le navigateur (kubelogin, formulaire Keycloak, code d'autorisation + PKCE)
+## 2026-12-08 10:56:34 CET
+$ kubectl auth whoami
+  ATTRIBUTE                                           VALUE
+  Username                                            oidc:demo-lecteur
+  Groups                                              [oidc:k8s-lecteurs system:authenticated]
+  Extra: authentication.kubernetes.io/credential-id   [JTI=4eea1690-159b-5ae2-3500-5ef121973550]
+
+## 2026-12-08 10:56:34 CET
+$ kubectl get pods -n identity
+  NAME                        READY   STATUS    RESTARTS   AGE
+  keycloak-6fd7fdfd7b-cvkl4   1/1     Running   0          4d22h
+
+## 2026-12-08 10:56:35 CET
+$ kubectl auth can-i delete pods -n identity
+  no
+
+## 2026-12-08 10:56:35 CET
+$ kubectl delete pod -n preuve-tls -l app=page --dry-run=server
+  Error from server (Forbidden): pods "page-d8fdcd5c4-fxgjf" is forbidden: User "oidc:demo-lecteur" cannot delete resource "pods" in API group "" in the namespace "preuve-tls"
+
+## 2026-12-08 10:56:36 CET
+$ kubectl get nodes
+  Error from server (Forbidden): nodes is forbidden: User "oidc:demo-lecteur" cannot list resource "nodes" in API group "" at the cluster scope
+
+## Compte demo-admin — connexion par le navigateur (kubelogin, formulaire Keycloak, code d'autorisation + PKCE)
+## 2026-12-08 10:58:21 CET
+$ kubectl auth whoami
+  ATTRIBUTE                                           VALUE
+  Username                                            oidc:demo-admin
+  Groups                                              [oidc:emarge-gestionnaires oidc:k8s-admins system:authenticated]
+  Extra: authentication.kubernetes.io/credential-id   [JTI=9641a5b3-f5a2-5ff2-cc03-73817abed5a3]
+
+## 2026-12-08 10:58:22 CET
+$ kubectl get pods -n identity
+  NAME                        READY   STATUS    RESTARTS   AGE
+  keycloak-6fd7fdfd7b-cvkl4   1/1     Running   0          4d22h
+
+## 2026-12-08 10:58:22 CET
+$ kubectl auth can-i delete pods -n identity
+  yes
+
+## 2026-12-08 10:58:23 CET
+$ kubectl delete pod -n preuve-tls -l app=page --dry-run=server
+  pod "page-d8fdcd5c4-fxgjf" deleted from preuve-tls namespace (server dry run)
+
+## 2026-12-08 10:58:23 CET
+$ kubectl get nodes
+  NAME         STATUS   ROLES           AGE   VERSION
+  odin-cp-01   Ready    control-plane   26d   v1.37.2
+  thor-wk-01   Ready    <none>          26d   v1.37.2
+  tyr-wk-02    Ready    <none>          26d   v1.37.2
+
