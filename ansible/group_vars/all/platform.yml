@@ -70,8 +70,14 @@ keycloak_demo_users:
     last_name: Apprenant
     groups: [emarge-apprenants]
 
-# Clients OIDC. kubernetes est public (kubelogin, PKCE) ; emarge et grafana sont
-# confidentiels (secrets dans vault_keycloak_client_secrets).
+# Clients OIDC.
+# - kubernetes et emarge sont publics, avec PKCE S256 : la connexion part de kubelogin ou du
+#   navigateur (SPA Émarge), qui ne peuvent pas garder de secret.
+# - grafana est confidentiel : c'est le serveur Grafana qui échange le code (secret dans
+#   vault_keycloak_client_secrets).
+# - access_token_audience : ajoute le client_id à l'audience (aud) du jeton d'accès. Sans ce
+#   mapper, Keycloak y met « account » et l'API Émarge, qui exige aud=emarge, refuse le jeton
+#   (écart E6 de docs/architecture/emarge-integration.md).
 keycloak_clients:
   - client_id: kubernetes
     name: Kubernetes (kubelogin)
@@ -82,7 +88,8 @@ keycloak_clients:
     web_origins: []
   - client_id: emarge
     name: Émarge
-    public_client: false
+    public_client: true
+    access_token_audience: true
     redirect_uris:
       - "https://emarge.{{ asgard_domain }}/*"
     web_origins:

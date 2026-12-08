@@ -175,7 +175,7 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 | Élément | Valeur |
 |---|---|
 | Groupes | `k8s-admins`, `k8s-lecteurs`, `emarge-gestionnaires`, `emarge-formateurs`, `emarge-apprenants` |
-| Clients | `kubernetes` : public, PKCE, retour sur `localhost:8000` et `18000`. `emarge` et `grafana` : confidentiels, secrets dans le vault, prêts pour les lots 7 et 8 |
+| Clients | `kubernetes` : public, PKCE, retour sur `localhost:8000` et `18000`. `emarge` : public, PKCE, mapper d'audience qui place `emarge` dans `aud` du jeton d'accès (écart E6, corrigé le 08/12/2026). `grafana` : confidentiel, secret dans le vault, prêt pour le lot 8 |
 | Groupes dans les jetons | revendication `groups`, noms courts sans `/` |
 | Comptes de démonstration | `demo-admin` (k8s-admins, emarge-gestionnaires), `demo-lecteur` (k8s-lecteurs), `demo-gestionnaire`, `demo-formateur`, `demo-apprenant` |
 | Politique | mots de passe d'au moins 12 caractères, protection contre la force brute (5 essais), inscription fermée, jetons d'accès de 5 min |

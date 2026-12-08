@@ -11,10 +11,15 @@ navigateur, sans rien ouvrir de plus côté Keycloak.
 
 Usage :
     KC_PASSWORD='...' python3 verifier-oidc.py <utilisateur> \
-        [--issuer https://auth.asgard.internal/realms/asgard] [--client kubernetes] [--id-token]
+        [--issuer https://auth.asgard.internal/realms/asgard] [--client kubernetes] \
+        [--redirect-uri http://localhost:8000] [--id-token | --access-token]
 
 Avec --id-token, imprime le jeton brut : kubectl --token="$(...)" l'utilise directement
 (contrôle de l'authentification OIDC de l'apiserver sans navigateur).
+
+Avec --access-token, affiche les revendications du jeton d'accès au lieu de l'id_token :
+c'est lui qu'une application (API Émarge) reçoit et vérifie (audience, groupes).
+Pour le client emarge : --client emarge --redirect-uri https://emarge.asgard.internal/
 
 Le mot de passe est lu dans la variable KC_PASSWORD, jamais en argument
 (il apparaîtrait dans la liste des processus). Le certificat de Keycloak est
@@ -35,9 +40,6 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-
-REDIRECT_URI = "http://localhost:8000"
-
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     """Arrête les redirections : la dernière porte le code d'autorisation."""
@@ -61,9 +63,15 @@ def main() -> int:
     parser.add_argument("username")
     parser.add_argument("--issuer", default="https://auth.asgard.internal/realms/asgard")
     parser.add_argument("--client", default="kubernetes")
-    parser.add_argument("--id-token", action="store_true",
+    parser.add_argument("--redirect-uri", default="http://localhost:8000",
+                        help="adresse de retour déclarée sur le client (localhost:8000 pour kubernetes)")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--id-token", action="store_true",
                         help="imprime l'id_token brut (pour kubectl --token) au lieu des revendications")
+    output.add_argument("--access-token", action="store_true",
+                        help="affiche les revendications du jeton d'accès au lieu de l'id_token")
     args = parser.parse_args()
+    redirect_uri = args.redirect_uri
 
     password = os.environ.get("KC_PASSWORD")
     if not password:
@@ -78,7 +86,7 @@ def main() -> int:
     state = b64url(secrets.token_bytes(16))
     auth_url = f"{args.issuer}/protocol/openid-connect/auth?" + urllib.parse.urlencode({
         "client_id": args.client,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": "openid",
         "state": state,
@@ -94,7 +102,7 @@ def main() -> int:
         return 1
     action = html.unescape(match.group(1))
 
-    # 2. Envoi des identifiants : Keycloak répond par une redirection vers REDIRECT_URI.
+    # 2. Envoi des identifiants : Keycloak répond par une redirection vers l'adresse de retour.
     form = urllib.parse.urlencode({"username": args.username, "password": password, "credentialId": ""})
     try:
         opener.open(action, data=form.encode(), timeout=15)
@@ -115,7 +123,7 @@ def main() -> int:
         "grant_type": "authorization_code",
         "client_id": args.client,
         "code": query["code"][0],
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "code_verifier": verifier,
     }).encode()
     tokens = json.loads(urllib.request.urlopen(
@@ -123,9 +131,13 @@ def main() -> int:
     if args.id_token:
         print(tokens["id_token"])
         return 0
-    claims = decode_jwt(tokens["id_token"])
-    print(json.dumps({key: claims.get(key) for key in ("iss", "aud", "preferred_username", "groups")},
-                     ensure_ascii=False))
+    if args.access_token:
+        claims = decode_jwt(tokens["access_token"])
+        keys = ("iss", "aud", "azp", "preferred_username", "groups")
+    else:
+        claims = decode_jwt(tokens["id_token"])
+        keys = ("iss", "aud", "preferred_username", "groups")
+    print(json.dumps({key: claims.get(key) for key in keys}, ensure_ascii=False))
     return 0
 
 

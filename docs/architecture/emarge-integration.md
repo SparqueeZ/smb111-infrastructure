@@ -87,10 +87,14 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
 Écarts à corriger avant la tâche « Raccorder Émarge à Keycloak » :
 
 - **E5 — Connexion OIDC dans la SPA.** C'est un développement côté application : client OIDC avec PKCE, jeton gardé en mémoire, renouvellement, déconnexion. Il faut aussi un fichier `config.js` généré au démarrage du conteneur web (émetteur, client) pour ne pas figer l'adresse dans l'image.
-- **E6 — Client `emarge` confidentiel et audience.**
+- **E6 — Client `emarge` confidentiel et audience.** *Corrigé le 08/12/2026, voir plus bas.*
   - Le lot 6 a créé `emarge` comme client **confidentiel**, avec un secret. Or c'est la SPA, dans le navigateur, qui se connecte : elle ne peut pas garder un secret. Le client doit devenir **public, avec PKCE S256**, comme `kubernetes`. Le secret `vault_keycloak_client_secrets.emarge` devient alors inutile.
   - L'API exige `aud = emarge` dans le jeton d'accès. Keycloak ne place pas l'identifiant du client dans l'audience du jeton d'accès sans **mapper d'audience** (`oidc-audience-mapper`, `included.client.audience: emarge`). Sans lui, l'API répondra 401 à toutes les requêtes. Ce comportement est à confirmer sur un vrai jeton, mais c'est celui de Keycloak par défaut.
   - Les deux points se corrigent dans `platform.yml` et `15_realm.yml`, puis on rejoue `15_realm.yml --tags clients`.
+  - **Constat avant correction (08/12/2026).** Jeton d'accès obtenu par le client `emarge` : `"aud": "account"`. Connexion au client `emarge` sans secret : HTTP 401. Les deux problèmes étaient réels.
+  - **Correction.** `emarge` est public (`public_client: true`) et porte `access_token_audience: true`. `15_realm.yml` ajoute alors un mapper `audience-emarge` (`oidc-audience-mapper`, jeton d'accès seulement) à côté du mapper `groups`. Premier passage `changed=1`, second passage `changed=0`.
+  - **Contrôle.** `15_realm.yml --tags check` se connecte maintenant au client `emarge`, sans secret, avec chaque compte Émarge. Il vérifie `iss`, `azp = emarge`, `emarge` dans `aud` et les groupes. Résultat : `aud = ["emarge", "account"]` pour les quatre comptes, aucune régression sur le client `kubernetes`.
+  - Le secret `vault_keycloak_client_secrets.emarge` n'est plus lu. Il peut être retiré du vault.
 - **E7 — Confiance dans la racine Asgard.** L'API lit les clés de Keycloak sur `https://auth.asgard.internal`, qui est signé par la racine interne. Il faut publier `docs/security/asgard-root-ca.crt` dans une ConfigMap du namespace `emarge` et la monter, avec `NODE_EXTRA_CA_CERTS`. La résolution du nom fonctionne déjà depuis les pods : CoreDNS transmet `asgard.internal` à dnsmasq (D-06).
 - **E9 — Réinitialisation de la démo.** Le bouton « Réinitialiser la démo » (US20) appelle `/api/dev/reset`, qui n'existe qu'en mode dev. En mode `oidc` il répondra 404. Il faut soit le masquer, soit prévoir une route réservée au gestionnaire.
 
@@ -134,11 +138,11 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
 | E3 | Version du client à `0.0.0` | Dépôt Émarge | Publier sur GitHub Container Registry |
 | E4 | `.env.example` : émetteur `sso.smb111.internal`, adresses du seed en `@smb111.internal` | Dépôt Émarge | ConfigMap et Secret |
 | E5 | Pas de connexion OIDC dans la SPA ni de configuration au démarrage | Dépôt Émarge, client | Raccorder Émarge à Keycloak |
-| E6 | Client Keycloak `emarge` confidentiel, sans mapper d'audience | Dépôt infra, `platform.yml` et `15_realm.yml` | Raccorder Émarge à Keycloak |
+| E6 | Client Keycloak `emarge` confidentiel, sans mapper d'audience. **Corrigé le 08/12/2026** | Dépôt infra, `platform.yml` et `15_realm.yml` | Raccorder Émarge à Keycloak |
 | E7 | Racine Asgard absente des pods Émarge | Dépôt infra, ConfigMap et `NODE_EXTRA_CA_CERTS` | ConfigMap et Secret |
 | E8 | Données de démo sans lien avec les comptes Keycloak | Dépôt Émarge, seed | Recette fonctionnelle d'Émarge |
 | E9 | Réinitialisation de la démo indisponible en mode OIDC | Dépôt Émarge | Recette fonctionnelle d'Émarge |
 
-Les écarts E5 et E6 sont sur le chemin critique : sans eux, personne ne peut se connecter à Émarge dans le cluster. Les autres n'empêchent pas un premier déploiement.
+Les écarts E5 et E6 sont sur le chemin critique : sans eux, personne ne peut se connecter à Émarge dans le cluster. E6 est corrigé ; E5 reste à faire. Les autres n'empêchent pas un premier déploiement.
 
 Le dépôt Émarge local contient aussi une modification non commitée de `client/nginx/default.conf.template`. Elle ajoute une résolution DNS à l'exécution par `127.0.0.11`, qui n'existe que sous Docker, et relaie `X-Forwarded-Proto`. Elle sert l'aperçu Docker et n'a pas d'effet en Kubernetes, puisque Traefik y route `/api` directement. Il reste à décider de la commiter ou non.
