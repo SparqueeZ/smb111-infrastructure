@@ -133,3 +133,12 @@ k8s_oidc_rbac:
     cluster_role: view
 # kubeconfig OIDC du poste (17_kubeconfig_oidc.yml) : aucun secret, connexion par kubelogin.
 k8s_oidc_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-oidc.kubeconfig"
+
+# Lot 7 — application Émarge (18_emarge.yml, kubernetes/emarge/emarge.yaml).
+# Images publiées par la CI du dépôt Émarge sur ghcr.io (publiques : aucun secret de tirage).
+# Désignées par version et par empreinte : un pod ne démarre que sur l'image testée en CI.
+# Nouvelle version : reprendre les deux empreintes dans le récapitulatif de l'exécution GitHub.
+emarge_version: 1.0.0
+emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.0@sha256:b9e50bcaca675ee830647f4f4f3766175aaadf089b312ad3147b1c45a372865a"
+emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.0@sha256:7ebb89faecb666a879c4dd7a6dde181613d2c67eb675bf67938acbd6d2e86217"
+emarge_hostname: "emarge.{{ asgard_domain }}"

@@ -1,0 +1,157 @@
+---
+# Lot 7 — application Émarge dans le namespace emarge, sur https://emarge.asgard.internal.
+# Prérequis : 10_pki.yml (asgard-ca), 11_dns.yml, 12_secrets.yml (emarge-db, emarge-app),
+# 13_postgres.yml (base et compte emarge), 15_realm.yml (client emarge public + audience).
+#
+# Ordre : configuration et exposition, puis Job de migration (attendu jusqu'à Completed),
+# puis Deployments. Une nouvelle version = nouvelles empreintes et emarge_version dans
+# group_vars/all/platform.yml, puis ce playbook.
+- name: Émarge
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    emarge_manifests: "{{ playbook_dir }}/../kubernetes/emarge"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    # La page provisoire du lot 5 (09_ingress.yml, tag preuve_tls) publie le même hôte :
+    # deux routes identiques, Traefik n'en servirait qu'une. Recréable avec --tags preuve_tls.
+    - name: Retirer la page provisoire de la preuve TLS
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: preuve-tls
+        wait: true
+        wait_timeout: 120
+      tags: [emarge]
+
+    - name: Configuration, certificat, Services et route
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', emarge_manifests ~ '/base.yaml') | from_yaml_all | list }}"
+      tags: [emarge]
+
+    - name: Attendre le certificat {{ emarge_hostname }}
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        name: emarge
+        namespace: emarge
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 120
+      tags: [emarge]
+
+    - name: Migrations du schéma (Job de la version {{ emarge_version }})
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', emarge_manifests ~ '/migration.yaml') | from_yaml }}"
+      tags: [emarge, migrate]
+
+    - name: Attendre la fin des migrations
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        name: "emarge-migrate-{{ emarge_version | replace('.', '-') }}"
+        namespace: emarge
+        wait: true
+        wait_condition:
+          type: Complete
+          status: "True"
+        wait_timeout: 300
+      tags: [emarge, migrate]
+
+    - name: Deployments API et web
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', emarge_manifests ~ '/deployments.yaml') | from_yaml_all | list }}"
+      tags: [emarge]
+
+    - name: Attendre les Deployments
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: "{{ item }}"
+        namespace: emarge
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 300
+      loop: [emarge-api, emarge-web]
+      tags: [emarge]
+
+- name: Contrôler Émarge
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    emarge_url: "https://{{ emarge_hostname }}"
+  module_defaults:
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Lire les pods de chaque composant
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: emarge
+        label_selectors: ["app.kubernetes.io/name={{ item }}"]
+        field_selectors: ["status.phase=Running"]
+      register: emarge_pods
+      loop: [emarge-api, emarge-web]
+      tags: [emarge, check]
+
+    # EXG GEN 07 : deux réplicas de chaque composant, en service, sur deux nœuds différents.
+    - name: Contrôler la répartition des réplicas
+      ansible.builtin.assert:
+        that:
+          - nodes | length == 2
+          - nodes | unique | length == 2
+        fail_msg: "{{ item.item }} : {{ nodes }}"
+        quiet: true
+      vars:
+        nodes: "{{ item.resources | selectattr('metadata.deletionTimestamp', 'undefined') | map(attribute='spec.nodeName') | list }}"
+      loop: "{{ emarge_pods.results }}"
+      loop_control:
+        label: "{{ item.item }} : {{ item.resources | map(attribute='spec.nodeName') | list }}"
+      tags: [emarge, check]
+
+    # Contrôles par Traefik, avec le magasin système d'Odin (racine Asgard, 14_keycloak.yml).
+    - name: Ouvrir la SPA
+      ansible.builtin.uri:
+        url: "{{ emarge_url }}/"
+        return_content: true
+      register: emarge_home
+      tags: [emarge, check]
+
+    - name: Lire la configuration servie à la SPA
+      ansible.builtin.uri:
+        url: "{{ emarge_url }}/config.js"
+        return_content: true
+      register: emarge_config
+      tags: [emarge, check]
+
+    - name: Appeler l'API sans jeton (401 attendu)
+      ansible.builtin.uri:
+        url: "{{ emarge_url }}/api/me"
+        status_code: 401
+      register: emarge_api
+      tags: [emarge, check]
+
+    - name: Contrôler les réponses
+      ansible.builtin.assert:
+        that:
+          - "'<script src=\"/config.js\"></script>' in emarge_home.content"
+          - "'authMode: \"oidc\"' in emarge_config.content"
+          - "('oidcIssuer: \"' ~ k8s_oidc_issuer ~ '\"') in emarge_config.content"
+          - emarge_config.cache_control == 'no-store'
+          - emarge_home.strict_transport_security is defined
+          - emarge_api.x_served_by is match('^emarge-api-')
+        quiet: true
+      tags: [emarge, check]

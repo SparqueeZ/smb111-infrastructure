@@ -1,0 +1,80 @@
+---
+# Migrations du schéma d'Émarge, avant les Deployments (18_emarge.yml).
+# Un Job par version : son nom porte la version, il n'est donc exécuté qu'une fois par version.
+# Le Job terminé est conservé comme trace ; les migrations sont de toute façon rejouables
+# (table de suivi et verrou consultatif PostgreSQL : deux exécutions ne se marchent pas dessus).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: "emarge-migrate-{{ emarge_version | replace('.', '-') }}"
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-migrate
+    app.kubernetes.io/part-of: emarge
+    app.kubernetes.io/version: "{{ emarge_version }}"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: emarge-migrate
+        app.kubernetes.io/part-of: emarge
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "{{ emarge_api_image }}"
+          imagePullPolicy: IfNotPresent
+          command: ["node", "src/db/migrate.ts"]
+          envFrom:
+            - configMapRef:
+                name: emarge-config
+            - secretRef:
+                name: emarge-app
+          env:
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: password
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: asgard-ca
+              mountPath: /etc/asgard
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: asgard-ca
+          configMap:
+            name: asgard-root-ca

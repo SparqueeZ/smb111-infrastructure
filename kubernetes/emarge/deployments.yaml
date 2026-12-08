@@ -1,0 +1,246 @@
+---
+# Deployments d'Émarge (18_emarge.yml), après le Job de migration.
+#
+# Deux réplicas par composant, un sur Thor et un sur Tyr (EXG GEN 07) : anti-affinité
+# obligatoire sur le nom du nœud. Avec deux workers seulement, une mise à jour ne peut pas
+# ajouter un pod en plus : maxSurge 0, un pod remplacé à la fois (l'autre continue de servir).
+#
+# Conteneurs durcis (brief §4) : uid numérique, système de fichiers en lecture seule,
+# aucune capacité, pas d'élévation, seccomp par défaut, pas de jeton de compte de service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: emarge-api
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-api
+    app.kubernetes.io/part-of: emarge
+    app.kubernetes.io/version: "{{ emarge_version }}"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: emarge-api
+        app.kubernetes.io/part-of: emarge
+        app.kubernetes.io/version: "{{ emarge_version }}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: emarge-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Arrêt propre : l'API ferme ses connexions sur SIGTERM.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: "{{ emarge_api_image }}"
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: emarge-config
+            - secretRef:
+                name: emarge-app
+          env:
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: emarge-db
+                  key: password
+            # Nom du pod dans les journaux et l'en-tête X-Served-By (preuve EXG FCT 03).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: management
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: management
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # Fichiers temporaires (génération des PDF).
+            - name: tmp
+              mountPath: /tmp
+            - name: asgard-ca
+              mountPath: /etc/asgard
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: asgard-ca
+          configMap:
+            name: asgard-root-ca
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: emarge-web
+  namespace: emarge
+  labels:
+    app.kubernetes.io/name: emarge-web
+    app.kubernetes.io/part-of: emarge
+    app.kubernetes.io/version: "{{ emarge_version }}"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: emarge-web
+        app.kubernetes.io/part-of: emarge
+        app.kubernetes.io/version: "{{ emarge_version }}"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: emarge-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: "{{ emarge_web_image }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            # Servis à la SPA dans /config.js (gabarit nginx) : émetteur et client OIDC.
+            - name: AUTH_MODE
+              value: oidc
+            - name: OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: emarge-config
+                  key: OIDC_ISSUER
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: emarge-config
+                  key: OIDC_CLIENT_ID
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /config.js
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # nginx-unprivileged : pid et caches dans /tmp, configuration générée au démarrage
+            # (envsubst) dans /etc/nginx/conf.d.
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: nginx-conf
+          emptyDir:
+            sizeLimit: 1Mi
+---
+# Une maintenance de nœud (drain) laisse toujours un pod de chaque composant en service.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: emarge-api
+  namespace: emarge
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: emarge-web
+  namespace: emarge
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emarge-web

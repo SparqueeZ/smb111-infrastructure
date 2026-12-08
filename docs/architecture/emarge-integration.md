@@ -95,7 +95,7 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
   - **Correction.** `emarge` est public (`public_client: true`) et porte `access_token_audience: true`. `15_realm.yml` ajoute alors un mapper `audience-emarge` (`oidc-audience-mapper`, jeton d'accès seulement) à côté du mapper `groups`. Premier passage `changed=1`, second passage `changed=0`.
   - **Contrôle.** `15_realm.yml --tags check` se connecte maintenant au client `emarge`, sans secret, avec chaque compte Émarge. Il vérifie `iss`, `azp = emarge`, `emarge` dans `aud` et les groupes. Résultat : `aud = ["emarge", "account"]` pour les quatre comptes, aucune régression sur le client `kubernetes`.
   - Le secret `vault_keycloak_client_secrets.emarge` n'est plus lu. Il peut être retiré du vault.
-- **E7 — Confiance dans la racine Asgard.** L'API lit les clés de Keycloak sur `https://auth.asgard.internal`, qui est signé par la racine interne. Il faut publier `docs/security/asgard-root-ca.crt` dans une ConfigMap du namespace `emarge` et la monter, avec `NODE_EXTRA_CA_CERTS`. La résolution du nom fonctionne déjà depuis les pods : CoreDNS transmet `asgard.internal` à dnsmasq (D-06).
+- **E7 — Confiance dans la racine Asgard.** *Corrigé le 08/12/2026 : `kubernetes/emarge/base.yaml` publie la racine dans la ConfigMap `asgard-root-ca`, montée sur `/etc/asgard` ; l'API valide les jetons Keycloak dans le cluster.* L'API lit les clés de Keycloak sur `https://auth.asgard.internal`, qui est signé par la racine interne. Il faut publier `docs/security/asgard-root-ca.crt` dans une ConfigMap du namespace `emarge` et la monter, avec `NODE_EXTRA_CA_CERTS`. La résolution du nom fonctionne déjà depuis les pods : CoreDNS transmet `asgard.internal` à dnsmasq (D-06).
 - **E9 — Réinitialisation de la démo.** Le bouton « Réinitialiser la démo » (US20) appelle `/api/dev/reset`, qui n'existe qu'en mode dev. En mode `oidc` il répondra 404. Il faut soit le masquer, soit prévoir une route réservée au gestionnaire.
 
 ## Sondes et arrêt
@@ -133,15 +133,15 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
 
 | # | Écart | Où corriger | Tâche concernée |
 |---|---|---|---|
-| E1 | Images de base non épinglées par empreinte | Dépôt Émarge, Dockerfiles | Rendre les builds reproductibles |
-| E2 | Pas de CI ni de publication d'images | Dépôt Émarge, `.github/workflows` | Publier sur GitHub Container Registry |
-| E3 | Version du client à `0.0.0` | Dépôt Émarge | Publier sur GitHub Container Registry |
+| E1 | Images de base non épinglées par empreinte. **Corrigé le 08/12/2026** (version et empreinte, uid numérique) | Dépôt Émarge, Dockerfiles | Rendre les builds reproductibles |
+| E2 | Pas de CI ni de publication d'images. **Corrigé le 08/12/2026** (`images.yml`, ghcr.io, jamais `latest`) | Dépôt Émarge, `.github/workflows` | Publier sur GitHub Container Registry |
+| E3 | Version du client à `0.0.0`. **Corrigé le 08/12/2026** (1.0.0, tag `v1.0.0`) | Dépôt Émarge | Publier sur GitHub Container Registry |
 | E4 | `.env.example` : émetteur `sso.smb111.internal`, adresses du seed en `@smb111.internal` | Dépôt Émarge | ConfigMap et Secret |
-| E5 | Pas de connexion OIDC dans la SPA ni de configuration au démarrage | Dépôt Émarge, client | Raccorder Émarge à Keycloak |
+| E5 | Pas de connexion OIDC dans la SPA ni de configuration au démarrage. **Code livré le 08/12/2026**, test navigateur à faire | Dépôt Émarge, client | Raccorder Émarge à Keycloak |
 | E6 | Client Keycloak `emarge` confidentiel, sans mapper d'audience. **Corrigé le 08/12/2026** | Dépôt infra, `platform.yml` et `15_realm.yml` | Raccorder Émarge à Keycloak |
-| E7 | Racine Asgard absente des pods Émarge | Dépôt infra, ConfigMap et `NODE_EXTRA_CA_CERTS` | ConfigMap et Secret |
+| E7 | Racine Asgard absente des pods Émarge. **Corrigé le 08/12/2026** (ConfigMap `asgard-root-ca`, `NODE_EXTRA_CA_CERTS`) | Dépôt infra, ConfigMap et `NODE_EXTRA_CA_CERTS` | ConfigMap et Secret |
 | E8 | Données de démo sans lien avec les comptes Keycloak | Dépôt Émarge, seed | Recette fonctionnelle d'Émarge |
-| E9 | Réinitialisation de la démo indisponible en mode OIDC | Dépôt Émarge | Recette fonctionnelle d'Émarge |
+| E9 | Réinitialisation de la démo indisponible en mode OIDC. Bouton déjà masqué hors mode dev ; route gestionnaire à décider | Dépôt Émarge | Recette fonctionnelle d'Émarge |
 
 Les écarts E5 et E6 sont sur le chemin critique : sans eux, personne ne peut se connecter à Émarge dans le cluster. E6 est corrigé ; E5 reste à faire. Les autres n'empêchent pas un premier déploiement.
 
