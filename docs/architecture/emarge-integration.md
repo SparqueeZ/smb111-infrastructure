@@ -76,6 +76,8 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
 
 Écart **E8** : les comptes du jeu de démonstration (`alice`, `chloe`, `damien`…) ne correspondent pas aux comptes Keycloak (`demo-apprenant`, `demo-formateur`, `demo-gestionnaire`). Avec Keycloak, l'API crée l'utilisateur à sa première connexion, par `preferred_username`. Le formateur `demo-formateur` n'aurait donc aucune séance, et `demo-apprenant` aucun groupe. Sans correction, la recette fonctionnelle ne pourra pas être déroulée.
 
+**Corrigé le 08/12/2026.** Les personnes du jeu de démonstration utilisées par la recette D07 ont leur compte Keycloak : `damien` (gestionnaire), `chloe` et `karim` (formateurs), `alice` et `bruno` (apprenants), dans `keycloak_demo_users`. Depuis Émarge 1.0.1, le seed laisse `sub_keycloak` vide en mode `oidc` : chaque personne est rattachée par son identifiant à sa première connexion. Le jeu se charge dans le cluster par `20_emarge_demo.yml` (Job `emarge-seed`, confirmation `-e emarge_effacer_donnees=oui` obligatoire, car il efface la base).
+
 ## Authentification OIDC
 
 | Côté | État |
@@ -140,8 +142,8 @@ Côté web, l'image ne prend qu'une variable : `API_UPSTREAM`. Elle n'est utile 
 | E5 | Pas de connexion OIDC dans la SPA ni de configuration au démarrage. **Code livré le 08/12/2026**, test navigateur à faire | Dépôt Émarge, client | Raccorder Émarge à Keycloak |
 | E6 | Client Keycloak `emarge` confidentiel, sans mapper d'audience. **Corrigé le 08/12/2026** | Dépôt infra, `platform.yml` et `15_realm.yml` | Raccorder Émarge à Keycloak |
 | E7 | Racine Asgard absente des pods Émarge. **Corrigé le 08/12/2026** (ConfigMap `asgard-root-ca`, `NODE_EXTRA_CA_CERTS`) | Dépôt infra, ConfigMap et `NODE_EXTRA_CA_CERTS` | ConfigMap et Secret |
-| E8 | Données de démo sans lien avec les comptes Keycloak | Dépôt Émarge, seed | Recette fonctionnelle d'Émarge |
-| E9 | Réinitialisation de la démo indisponible en mode OIDC. Bouton déjà masqué hors mode dev ; route gestionnaire à décider | Dépôt Émarge | Recette fonctionnelle d'Émarge |
+| E8 | Données de démo sans lien avec les comptes Keycloak. **Corrigé le 08/12/2026** (comptes Keycloak du seed, Émarge 1.0.1, `20_emarge_demo.yml`) | Dépôt Émarge, seed | Recette fonctionnelle d'Émarge |
+| E9 | Réinitialisation de la démo indisponible en mode OIDC. Bouton déjà masqué hors mode dev ; rechargement par `20_emarge_demo.yml` ; route gestionnaire à décider | Dépôt Émarge | Recette fonctionnelle d'Émarge |
 
 Les écarts E5 et E6 sont sur le chemin critique : sans eux, personne ne peut se connecter à Émarge dans le cluster. E6 est corrigé ; E5 reste à faire. Les autres n'empêchent pas un premier déploiement.
 

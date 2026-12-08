@@ -197,7 +197,8 @@ spec:
       app.kubernetes.io/name: postgres
   policyTypes: [Ingress]
   ingress:
-    # API Émarge et Job de migration (un pod quelconque du namespace emarge est refusé).
+    # API Émarge, Jobs de migration et de démonstration (un pod quelconque du namespace
+    # emarge est refusé).
     - from:
         - namespaceSelector:
             matchLabels:
@@ -206,7 +207,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: [emarge-api, emarge-migrate]
+                values: [emarge-api, emarge-migrate, emarge-seed]
       ports:
         - port: 5432
           protocol: TCP
