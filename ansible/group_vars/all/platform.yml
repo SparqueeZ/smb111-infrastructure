@@ -167,7 +167,7 @@ k8s_oidc_kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/asgard-o
 # Images publiées par la CI du dépôt Émarge sur ghcr.io (publiques : aucun secret de tirage).
 # Désignées par version et par empreinte : un pod ne démarre que sur l'image testée en CI.
 # Nouvelle version : reprendre les deux empreintes dans le récapitulatif de l'exécution GitHub.
-emarge_version: 1.0.1
-emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.1@sha256:bd4646eafbaf2a973540d58593f815bcacef339bf4cd9f1fee0729ee2b093896"
-emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.1@sha256:a50c50ca5996ced510ecbfe48b4deb82053ac3897627d7c7ac66ca3cd652c34a"
+emarge_version: 1.0.2
+emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.2@sha256:a9ad18fda6cd577deb121223bd645a517a127a195289a92fb2d1263d562d7620"
+emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.2@sha256:1d7c458833a09d97b28fc5c7189067acfd9415e2df20799e4cb379b2bcbbd938"
 emarge_hostname: "emarge.{{ asgard_domain }}"
