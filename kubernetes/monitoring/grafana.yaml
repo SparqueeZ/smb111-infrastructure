@@ -2,6 +2,18 @@
 # Exposition de Grafana par Traefik (ansible-playbook 22_monitoring.yml, lot 8).
 # Même modèle que Keycloak : certificat de la racine Asgard, IngressRoute en websecure.
 # Le flux Traefik → Grafana est ouvert par network-policies.yaml (traefik-vers-grafana).
+# Appliqué avant le chart : le pod Grafana monte le ConfigMap de la racine.
+#
+# Racine Asgard, pour les appels de Grafana à Keycloak (même ConfigMap que dans emarge).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: asgard-root-ca
+  namespace: monitoring
+data:
+  ca.crt: |
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/../docs/security/asgard-root-ca.crt') | indent(4) }}
+---
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

@@ -1,0 +1,51 @@
+# Lot 8 — Grafana (§9.2) — capture du 2026-12-09T00:06:07+01:00
+
+## 1. HTTPS signé par la racine Asgard (sans --insecure)
+$ curl -sS --cacert docs/security/asgard-root-ca.crt -o /dev/null -w "%{http_code} ssl_verify=%{ssl_verify_result}\n" https://grafana.asgard.internal/login
+200 ssl_verify=0
+
+$ openssl s_client -connect grafana.asgard.internal:443 -servername grafana.asgard.internal -CAfile docs/security/asgard-root-ca.crt | openssl x509 -noout -subject -issuer -enddate -ext subjectAltName
+subject=CN = grafana.asgard.internal
+issuer=O = SMB111 Emarge, CN = Asgard Intermediate CA
+notAfter=Mar  8 16:25:23 2027 GMT
+X509v3 Subject Alternative Name: 
+    DNS:grafana.asgard.internal
+Verify return code: 0 (ok)
+
+$ kubectl -n monitoring get certificate grafana
+NAME      READY   SECRET        AGE
+grafana   True    grafana-tls   6h40m
+
+$ curl --cacert … https://grafana.asgard.internal/api/health
+{
+  "database": "ok",
+  "version": "13.4.0",
+  "commit": "e360c799eda31299e1a21c9c4054af28750ded35"
+}
+
+## 2. Connexion par Keycloak (client grafana) — rôles et droit d'enregistrer un tableau
+Extrait de: ansible-playbook 22_monitoring.yml --tags grafana (script scripts/verifier-grafana.py)
+{"utilisateur": "demo-lecteur", "organisations": {"Main Org.": "Viewer"}, "enregistrement_tableau": 403, "attendu": 403}
+{"utilisateur": "demo-apprenant", "organisations": {"Main Org.": "Viewer"}, "enregistrement_tableau": 403, "attendu": 403}
+{"utilisateur": "demo-admin", "organisations": {"Main Org.": "Admin"}, "enregistrement_tableau": 200, "attendu": 200}
+odin-cp-01                 : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+## 3. Tableau de bord des exigences (versionné: kubernetes/monitoring/dashboards/asgard-exigences.json)
+$ kubectl -n monitoring get configmap -l grafana_dashboard=1,app.kubernetes.io/part-of=asgard
+NAME                       DATA   AGE
+tableau-asgard-exigences   1      3h56m
+
+Panneaux (titre — requête):
+uid=asgard-exigences editable=False refresh=30s
+- État des nœuds — max by (node) (kube_node_status_condition{condition="Ready",status="true"})
+- API Kubernetes — min(up{job="apiserver"})
+- Erreurs 5xx de l'API — sum(rate(apiserver_request_total{code=~"5.."}[5m])) / sum(rate(apiserver_request_total[5m]))
+- Latence p99 de l'API — histogram_quantile(0.99, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m])))
+- Pods non prêts — sum(kube_pod_status_ready{condition="false"} * on(namespace, pod) group_left() (kube_pod_status_phase{phase=~"Running|Pending"} == 1)) or vector(0)
+- CPU par nœud — (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[$__rate_interval]))) * on(instance) group_left(nodename) node_uname_info
+- Mémoire par nœud — (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * on(instance) group_left(nodename) node_uname_info
+- Pods par phase — sum by (phase) (kube_pod_status_phase)
+- Pods non prêts par namespace — sum by (namespace) (kube_pod_status_ready{condition="false"} * on(namespace, pod) group_left() (kube_pod_status_phase{phase=~"Running|Pending"} == 1))
+
+Capture d'écran: docs/captures/lot8-grafana-exigences.png
+  sha256 1e03bd243ec5392373db343247e24dca2797d5b225b14b1faa274d6773b42619

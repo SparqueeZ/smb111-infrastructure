@@ -255,7 +255,7 @@ Après la reconstruction du realm, qui change la clé de signature, l'apiserver 
 
 **Décision.** **kube-prometheus-stack**, chart 94.6.0, release `kps` dans le namespace `monitoring`, déployé par `ansible/22_monitoring.yml`. Valeurs : `kubernetes/monitoring/kube-prometheus-stack-values.yaml`.
 - Prometheus : volume local-path de 10 Gi, rétention 7 jours ou 8 Go.
-- Alertmanager et Grafana sans volume. Les tableaux de bord viennent du chart et de ConfigMaps ; le compte admin de Grafana vient du vault (Secret `grafana-admin`).
+- Alertmanager et Grafana sans volume : les tableaux de bord viennent du chart et de ConfigMaps versionnés, les comptes de Keycloak.
 - Grafana est publié à `https://grafana.asgard.internal` par Traefik, avec un certificat de la racine Asgard. NetworkPolicy `traefik-vers-grafana`.
 - Prometheus prend les ServiceMonitor et les règles de tous les namespaces, pas seulement ceux du chart.
 
@@ -274,9 +274,17 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 
 **Webhooks d'admission de l'operator désactivés.** L'API server les appellerait depuis le réseau du nœud, ce que refuse le refus entrant par défaut du namespace `monitoring` (lot 7). Conséquence : une PrometheusRule mal écrite n'est pas refusée à la création, elle apparaît en erreur dans Prometheus.
 
+**Grafana (§9.2).**
+- Connexion par Keycloak : client `grafana` du realm `asgard`, flux code avec PKCE. Le secret du client vient du vault (Secret `grafana-oidc`). Grafana vérifie le certificat de Keycloak avec la racine Asgard (ConfigMap `asgard-root-ca`).
+- Rôles : un membre de `k8s-admins` devient Admin, tout autre compte du realm devient Viewer (`role_attribute_strict`). La MFA de Keycloak s'applique comme pour les autres applications.
+- Le compte `admin` local reste un accès de secours, si Keycloak est indisponible, comme le kubeconfig d'administration (lot 6). Son mot de passe est dans le vault.
+- La déconnexion de Grafana ferme aussi la session Keycloak.
+- Tableau de bord des exigences (EXG FCT 02) : `kubernetes/monitoring/dashboards/asgard-exigences.json`, publié en ConfigMap et chargé par Grafana. Il réunit sur un écran l'état des nœuds, l'état de l'API, le CPU, la mémoire et l'état des pods. Il n'est pas modifiable depuis l'interface : on modifie le JSON dans le dépôt.
+- Contrôle : `22_monitoring.yml` se connecte par Keycloak avec `demo-lecteur`, `demo-apprenant` et `demo-admin` (`scripts/verifier-grafana.py`). Il vérifie le rôle obtenu et tente d'enregistrer un tableau de bord : refusé (403) pour un Viewer, accepté pour un Admin. Capture : [lot8-grafana.txt](../captures/lot8-grafana.txt) et [lot8-grafana-exigences.png](../captures/lot8-grafana-exigences.png).
+
 **Vérification.** Capture : [lot8-cibles-prometheus.txt](../captures/lot8-cibles-prometheus.txt). 28 cibles actives, toutes UP : apiserver, etcd, scheduler, controller-manager, kube-proxy, kubelet et cAdvisor des 3 nœuds, node-exporter, CoreDNS, kube-state-metrics et les composants de la stack. Seule alerte active : `Watchdog`, qui tire en permanence pour prouver que la chaîne d'alerte fonctionne. `22_monitoring.yml` refait ce contrôle à chaque exécution.
 
 **Limites.**
 - Les données de Prometheus sont liées au worker qui porte le volume (local-path).
 - Les métriques d'Émarge (`emarge_*`) et de Keycloak ne sont pas encore collectées : il faut des ServiceMonitor, prévus avec les alertes (EXG FCT 04).
-- La connexion à Grafana passe par le compte admin local tant que la connexion Keycloak n'est pas faite (tâche « Grafana »).
+- Grafana garde son dernier rôle Keycloak jusqu'à la connexion suivante : retirer quelqu'un de `k8s-admins` ne lui retire Admin qu'à sa reconnexion.
