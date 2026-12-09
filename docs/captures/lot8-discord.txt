@@ -1,0 +1,39 @@
+# Lot 8 — Canal de notification Discord (§9.4, D-13) — capture du 2026-12-09T16:20:43+01:00
+
+## 1. Secret du webhook (valeur non affichée)
+$ kubectl -n monitoring get secret alertmanager-discord
+NAME                   TYPE     DATA   AGE
+alertmanager-discord   Opaque   1      25m
+
+URL absente de la configuration générée par l'operator :
+$ kubectl -n monitoring get secret alertmanager-kps-alertmanager-generated -o jsonpath=... | base64 -d | gunzip | grep -c "discord.com/api"
+0
+Fichier monté à la place :
+    webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
+
+## 2. Configuration chargée
+time=2026-12-09T14:56:22.219Z level=INFO source=coordinator.go:125 msg="Completed loading of configuration file" component=configuration file=/etc/alertmanager/config_out/alertmanager.env.yaml
+
+## 3. Test : ansible-playbook 22_monitoring.yml --tags test-discord (lancé à 15:14:43 UTC)
+ok: [odin-cp-01]
+ok: [odin-cp-01]
+TASK [Relever les notifications Discord avant le test] 
+ok: [odin-cp-01]
+TASK [Envoyer l'alerte de test à Alertmanager] 
+changed: [odin-cp-01]
+TASK [Attendre l'envoi sur Discord] 
+ok: [odin-cp-01]
+TASK [Supprimer le pod de contrôle] 
+ok: [odin-cp-01]
+TASK [Exiger un envoi réussi] 
+ok: [odin-cp-01] => 
+    changed: false
+    msg: 'Envoi réussi : 4.0 -> 5.0 notification(s) Discord, aucun échec.'
+odin-cp-01                 : ok=7    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+## 4. Compteurs d'Alertmanager après le test (alerte puis RÉSOLU)
+  envois Discord réussis : 6
+  échecs Discord (toutes causes) : 0
+  (6 envois depuis la mise en service, tous dus aux essais du 09/12 : voir D-13, Test)
+
+Capture du salon : docs/captures/lot8-discord.png

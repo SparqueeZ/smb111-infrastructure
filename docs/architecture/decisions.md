@@ -16,6 +16,7 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-10 | Kubernetes authentifie par Keycloak : AuthenticationConfiguration, préfixe `oidc:`, RBAC par groupe | 03/12/2026 | adoptée |
 | D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
 | D-12 | Journaux : Loki monolithique sur volume local-path, Alloy en DaemonSet | 09/12/2026 | adoptée |
+| D-13 | Alertes : Alertmanager vers un salon Discord, webhook dans le vault | 09/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -320,3 +321,32 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 - Au premier démarrage, les lignes de plus de 3 h relues par Alloy restent invisibles jusqu'à ce que Loki les écrive sur le volume, au plus 30 minutes. Loki ne cherche en mémoire que les 3 dernières heures. En service, les lignes sont visibles en quelques secondes.
 - Les lignes plus vieilles que 7 jours ne sont pas reprises.
 - Pas d'alerte sur le contenu des journaux : les alertes viennent de Prometheus (EXG FCT 04).
+
+## D-13 — Alertes
+
+**Décision.** Prometheus évalue les règles d'alerte. **Alertmanager** (kube-prometheus-stack) reçoit les alertes actives et les publie dans le salon `#asgard-supervision` d'un serveur Discord dédié au projet, par un **webhook**. Le SMTP sortant est bloqué par le lab : pas de courriel.
+
+**Secret.** L'URL du webhook suffit pour écrire dans le salon, sans compte. Elle est rangée ainsi :
+- dans le vault, sous `vault_discord_webhook_url` ;
+- dans le Secret `monitoring/alertmanager-discord`, créé par `12_secrets.yml` ;
+- montée en fichier dans le pod d'Alertmanager (`webhook_url_file`). Elle n'apparaît ni dans la configuration générée, ni dans git.
+
+En cas de fuite : supprimer le webhook dans Discord, en créer un autre, mettre à jour le vault, puis relancer `12_secrets.yml` et `22_monitoring.yml`.
+
+**Routage** (`kubernetes/monitoring/alertmanager-config.yaml`) :
+- alertes `warning` et `critical` : vers Discord, regroupées par nom d'alerte et namespace. Premier envoi après 30 s (`group_wait`), mises à jour du groupe toutes les 5 min au plus (`group_interval`), rappel toutes les 4 h si rien ne change. Le retour à la normale est publié (« RÉSOLU ») ;
+- `Watchdog`, toujours active pour prouver que la chaîne fonctionne, et les alertes `info` : non publiées, pour ne pas noyer le salon ;
+- une alerte `critical` masque l'alerte `warning` de même nom sur la même cible (règles d'inhibition du chart).
+
+Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanager utilisent `{{ }}`, comme Jinja : passés par le moteur de gabarits d'Ansible, ils seraient interprétés.
+
+**Test.** `ansible-playbook 22_monitoring.yml --tags test-discord` envoie à Alertmanager une alerte `TestCanalDiscord` de 2 minutes. Le playbook vérifie ensuite que le compteur d'envois Discord augmente, sans échec. Il ne s'exécute jamais lors d'un passage normal.
+- Premiers essais, corrigés : envoyée avec seulement une heure de fin, l'alerte prenait cette heure comme heure de début. Le message affichait alors la même heure de début et de fin, et l'alerte se résolvait aussitôt. Le test envoie maintenant les deux heures, calculées par Odin au moment de l'envoi.
+- Deux tests à moins de 5 minutes d'intervalle tombent dans le même groupe : le second message attend la fin du `group_interval`.
+
+**Vérification.** Capture texte : [lot8-discord.txt](../captures/lot8-discord.txt). Capture du salon : [lot8-discord.png](../captures/lot8-discord.png).
+
+**Limites.**
+- Alertmanager est sans volume : un redémarrage perd les silences et l'état des notifications. Une alerte encore active est alors republiée.
+- Les heures des messages sont en UTC.
+- Si Discord ou la sortie HTTPS du lab est indisponible, les notifications échouent (`alertmanager_notifications_failed_total`). Les alertes restent visibles dans Alertmanager et Grafana.

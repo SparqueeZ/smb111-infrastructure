@@ -1,0 +1,169 @@
+{
+  "uid": "asgard-pods-direct",
+  "title": "Asgard — Pods en direct",
+  "description": "Pods en ligne, c'est-à-dire prêts : démarrés et dont la sonde de disponibilité répond, donc qui reçoivent du trafic. État collecté toutes les 10 s (kube-state-metrics), tableau rafraîchi toutes les 10 s. Versionné dans kubernetes/monitoring/dashboards/, chargé par le sidecar de Grafana (22_monitoring.yml) ; non modifiable depuis l'interface.",
+  "tags": ["asgard", "pods", "demonstration"],
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "10s",
+  "schemaVersion": 41,
+  "time": {"from": "now-30m", "to": "now"},
+  "timezone": "browser",
+  "templating": {"list": []},
+  "annotations": {"list": []},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Pods prêts",
+      "description": "Nombre de pods prêts dans tout le cluster (condition Ready vraie).",
+      "gridPos": {"x": 0, "y": 0, "w": 7, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum(kube_pod_status_ready{condition=\"true\"})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {"mode": "fixed", "fixedColor": "green"},
+          "noValue": "aucune donnée"
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "value", "graphMode": "area", "textMode": "value", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Pods non prêts",
+      "description": "Pods en cours d'exécution ou en attente dont la sonde de disponibilité ne répond pas (démarrage, panne). Les pods terminés (Completed) ne comptent pas.",
+      "gridPos": {"x": 7, "y": 0, "w": 5, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum(kube_pod_status_ready{condition=\"false\"} * on(namespace, pod) group_left() (kube_pod_status_phase{phase=~\"Running|Pending\"} == 1)) or vector(0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}, {"color": "red", "value": 3}]},
+          "color": {"mode": "thresholds"}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "textMode": "value", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Émarge : répliques disponibles (attendu : 2)",
+      "description": "Répliques disponibles de chaque Deployment d'Émarge. Le manifeste en demande 2 (kubernetes/emarge/deployments.yaml) : orange à 1, rouge à 0.",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 7},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "kube_deployment_status_replicas_available{namespace=\"emarge\"}",
+          "legendFormat": "{{deployment}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1}, {"color": "green", "value": 2}]},
+          "color": {"mode": "thresholds"},
+          "noValue": "aucune donnée"
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "textMode": "value_and_name", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Pods prêts par nœud",
+      "description": "Pods prêts sur chaque nœud (kube_pod_info donne le nœud du pod).",
+      "gridPos": {"x": 0, "y": 7, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum by (node) (kube_pod_status_ready{condition=\"true\"} * on(namespace, pod) group_left(node) kube_pod_info)",
+          "legendFormat": "{{node}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"},
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "min"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Émarge : répliques disponibles",
+      "description": "Historique des répliques disponibles : la suppression d'un pod se voit en creux, le temps que le Deployment le remplace.",
+      "gridPos": {"x": 12, "y": 7, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "kube_deployment_status_replicas_available{namespace=\"emarge\"}",
+          "legendFormat": "{{deployment}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "max": 3,
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"},
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "min"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 6,
+      "type": "bargauge",
+      "title": "Pods prêts par namespace",
+      "description": "Pods prêts de chaque namespace.",
+      "gridPos": {"x": 0, "y": 16, "w": 24, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sort_desc(sum by (namespace) (kube_pod_status_ready{condition=\"true\"}))",
+          "legendFormat": "{{namespace}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "color": {"mode": "fixed", "fixedColor": "green"}
+        },
+        "overrides": []
+      },
+      "options": {"orientation": "horizontal", "displayMode": "gradient", "showUnfilled": true, "valueMode": "color", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    }
+  ]
+}

@@ -44,8 +44,15 @@ prometheus:
 
 # --- Alertmanager ---
 # Sans volume : silences et notifications en cours sont perdus au redémarrage du pod.
+#
+# Notifications sur Discord (salon #alertes), le SMTP sortant étant bloqué par le lab.
+# L'URL du webhook vient du Secret alertmanager-discord (12_secrets.yml, vault), monté par
+# l'operator sous /etc/alertmanager/secrets/ : elle n'apparaît pas dans la configuration.
+# Routage et modèles de message : alertmanager-config.yaml, lu tel quel par 22_monitoring.yml
+# (alertmanager.config) : ses accolades de modèle appartiennent à Alertmanager, pas à Jinja.
 alertmanager:
   alertmanagerSpec:
+    secrets: [alertmanager-discord]
     resources:
       requests:
         cpu: 20m
@@ -120,6 +127,16 @@ grafana:
       url: http://loki.monitoring.svc:3100
       jsonData:
         maxLines: 1000
+
+# État des objets Kubernetes (pods, Deployments...) collecté toutes les 10 s au lieu de 30 :
+# le remplacement d'un pod d'Émarge prend quelques secondes, une mesure toutes les 30 s le
+# manquerait sur le tableau « Pods en direct ». Coût : une cible de plus à fréquence
+# triple, quelques milliers de séries.
+kube-state-metrics:
+  prometheus:
+    monitor:
+      http:
+        interval: 10s
 
 # --- Cibles propres à kubeadm ---
 # Pods statiques d'Odin : le chart crée un Service sans sélecteur vers ces adresses.

@@ -1,0 +1,47 @@
+# Configuration d'Alertmanager (alertmanager.config de kube-prometheus-stack), lue telle
+# quelle par ansible/22_monitoring.yml : les {{ }} des modèles de message appartiennent à
+# Alertmanager, pas à Jinja.
+#
+# Notifications sur Discord (salon #alertes) : le SMTP sortant est bloqué par le lab.
+# L'URL du webhook est un fichier monté depuis le Secret alertmanager-discord (12_secrets.yml,
+# vault) : elle n'apparaît pas dans cette configuration.
+# Seules les alertes warning et critical partent. Watchdog (toujours active : preuve que la
+# chaîne fonctionne) et les alertes info restent dans Alertmanager.
+global:
+  resolve_timeout: 5m
+route:
+  receiver: discord
+  group_by: [alertname, namespace]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: "null"
+      matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+    - receiver: "null"
+      matchers: ['severity = "info"']
+# Règles du chart : une alerte critique masque l'alerte warning de même nom et même cible.
+inhibit_rules:
+  - source_matchers: ['severity = "critical"']
+    target_matchers: ['severity =~ "warning|info"']
+    equal: [namespace, alertname]
+  - source_matchers: ['severity = "warning"']
+    target_matchers: ['severity = "info"']
+    equal: [namespace, alertname]
+  - source_matchers: ['alertname = "InfoInhibitor"']
+    target_matchers: ['severity = "info"']
+    equal: [namespace]
+receivers:
+  - name: "null"
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord/webhook-url
+        send_resolved: true
+        title: >-
+          {{ if eq .Status "firing" }}🔴 ALERTE{{ else }}✅ RÉSOLU{{ end }}
+          — {{ .CommonLabels.alertname }}{{ if .CommonLabels.namespace }} ({{ .CommonLabels.namespace }}){{ end }}
+        message: |-
+          {{ range .Alerts }}**{{ .Labels.severity | toUpper }}** — {{ if .Annotations.summary }}{{ .Annotations.summary }}{{ else }}{{ .Annotations.message }}{{ end }}
+          {{ if .Annotations.description }}{{ .Annotations.description }}
+          {{ end }}Depuis : {{ .StartsAt.UTC.Format "02/01 15:04:05" }} UTC{{ if eq .Status "resolved" }} — fin : {{ .EndsAt.UTC.Format "02/01 15:04:05" }} UTC{{ end }}
+          {{ end }}

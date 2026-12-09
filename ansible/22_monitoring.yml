@@ -20,21 +20,22 @@
       kubeconfig: /etc/kubernetes/admin.conf
       binary_path: /usr/local/bin/helm
   tasks:
-    - name: Lire les Secrets de Grafana
+    - name: Lire les Secrets de la supervision
       kubernetes.core.k8s_info:
         kind: Secret
         namespace: monitoring
         name: "{{ item }}"
       register: grafana_secrets
-      loop: [grafana-admin, grafana-oidc]
+      loop: [grafana-admin, grafana-oidc, alertmanager-discord]
       tags: [monitoring, grafana]
 
-    - name: Exiger les Secrets de Grafana
+    - name: Exiger les Secrets de la supervision
       ansible.builtin.assert:
         that: item.resources | length == 1
         fail_msg: >-
-          Secret monitoring/{{ item.item }} absent : vérifier vault_grafana_admin_password et
-          vault_keycloak_client_secrets.grafana dans le vault, puis lancer ansible-playbook 12_secrets.yml.
+          Secret monitoring/{{ item.item }} absent : vérifier vault_grafana_admin_password,
+          vault_keycloak_client_secrets.grafana et vault_discord_webhook_url dans le vault, puis
+          lancer ansible-playbook 12_secrets.yml.
         quiet: true
       loop: "{{ grafana_secrets.results }}"
       loop_control:
@@ -77,7 +78,11 @@
         chart_repo_url: https://prometheus-community.github.io/helm-charts
         chart_version: "{{ kube_prometheus_stack_chart_version }}"
         release_namespace: monitoring
-        values: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/kube-prometheus-stack-values.yaml') | from_yaml }}"
+        values: >-
+          {{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/kube-prometheus-stack-values.yaml') | from_yaml
+             | combine({'alertmanager': {'config':
+                 lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/alertmanager-config.yaml') | from_yaml}},
+               recursive=true) }}
         wait: true
         timeout: 10m
       tags: [monitoring, grafana]
@@ -172,9 +177,9 @@
 
     # Compte admin local (compte de secours) : seul compte utilisable sans navigateur ni MFA.
     # Le sidecar puis le fournisseur de fichiers (30 s) chargent le tableau.
-    - name: Le tableau de bord des exigences est chargé
+    - name: Les tableaux de bord versionnés sont chargés
       ansible.builtin.uri:
-        url: "https://{{ grafana_hostname }}/api/dashboards/uid/asgard-exigences"
+        url: "https://{{ grafana_hostname }}/api/dashboards/uid/{{ item }}"
         url_username: admin
         url_password: "{{ vault_grafana_admin_password }}"
         force_basic_auth: true
@@ -182,6 +187,7 @@
       until: grafana_tableau.status == 200
       retries: 12
       delay: 10
+      loop: [asgard-exigences, asgard-pods-direct]
       no_log: true
       tags: [dashboards]
 
@@ -227,3 +233,95 @@
       loop: "{{ grafana_logins.results | selectattr('rc', 'equalto', 0) | list }}"
       loop_control:
         label: "{{ item.stdout | trim }}"
+
+# Test du canal Discord, à la demande seulement (tag never) :
+#   ansible-playbook 22_monitoring.yml --tags test-discord
+# Envoie une alerte TestCanalDiscord à Alertmanager, qui la publie dans #alertes, puis la
+# publie résolue : fin de l'alerte à 2 min (endsAt), message « RÉSOLU » au regroupement suivant
+# (group_interval de 5 min), soit 5 à 7 min après le premier message.
+- name: Tester le canal Discord
+  hosts: control_plane
+  become: true
+  tags: [never, test-discord]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    controle_pod: controle-discord
+    controle_image: "{{ local_path_helper_image }}"
+    alerte_test:
+      - labels:
+          alertname: TestCanalDiscord
+          severity: warning
+          namespace: monitoring
+        annotations:
+          summary: Alerte de test du canal Discord
+          description: >-
+            Envoyée par ansible-playbook 22_monitoring.yml --tags test-discord.
+            Se résout seule après 2 minutes.
+        # Heures remplacées au moment de l'envoi par celle d'Odin (début) et + 2 min (fin).
+        # Sans startsAt, Alertmanager prend endsAt comme heure de début.
+        startsAt: __DEBUT__
+        endsAt: __FIN__
+  tasks:
+    - name: Relever les notifications Discord avant le test
+      ansible.builtin.shell:
+        cmd: &lire_metriques >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
+          -- wget -qO- http://kps-alertmanager:9093/metrics >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+          kubectl -n monitoring logs {{ controle_pod }}
+          | grep -E '^alertmanager_notifications_(failed_)?total\{integration="discord"' | sort
+        executable: /bin/bash
+      register: discord_avant
+      changed_when: false
+
+    - name: Envoyer l'alerte de test à Alertmanager
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          alerte=$(echo {{ alerte_test | to_json | quote }}
+          | sed -e "s/__DEBUT__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/"
+          -e "s/__FIN__/$(date -u -d '+2 minutes' +%Y-%m-%dT%H:%M:%SZ)/") &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
+          -- wget -qO- --header 'Content-Type: application/json'
+          --post-data "$alerte" http://kps-alertmanager:9093/api/v2/alerts >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded
+        executable: /bin/bash
+      changed_when: true
+
+    # group_wait de 30 s avant le premier envoi. Si un test a eu lieu moins de 5 min avant,
+    # l'alerte rejoint le même groupe : envoi à la fin du group_interval (5 min).
+    - name: Attendre l'envoi sur Discord
+      ansible.builtin.shell:
+        cmd: *lire_metriques
+        executable: /bin/bash
+      register: discord_apres
+      changed_when: false
+      until: discord_apres.stdout != discord_avant.stdout
+      retries: 36
+      delay: 10
+
+    - name: Supprimer le pod de contrôle
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, delete, pod, "{{ controle_pod }}", --ignore-not-found]
+      changed_when: false
+
+    - name: Exiger un envoi réussi
+      ansible.builtin.assert:
+        that:
+          - envois_apres | float > envois_avant | float
+          - echecs_apres | float == echecs_avant | float
+        fail_msg: >-
+          Échec d'envoi vers Discord : voir kubectl -n monitoring logs alertmanager-kps-alertmanager-0
+          (URL du webhook, sortie HTTPS par Heimdall).
+        success_msg: "Envoi réussi : {{ envois_avant }} -> {{ envois_apres }} notification(s) Discord, aucun échec."
+      vars:
+        envois_avant: "{{ discord_avant.stdout_lines | select('search', 'notifications_total') | map('split') | map('last') | map('float') | sum }}"
+        envois_apres: "{{ discord_apres.stdout_lines | select('search', 'notifications_total') | map('split') | map('last') | map('float') | sum }}"
+        echecs_avant: "{{ discord_avant.stdout_lines | select('search', 'failed_total') | map('split') | map('last') | map('float') | sum }}"
+        echecs_apres: "{{ discord_apres.stdout_lines | select('search', 'failed_total') | map('split') | map('last') | map('float') | sum }}"
