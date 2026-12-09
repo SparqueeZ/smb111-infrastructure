@@ -1,0 +1,61 @@
+# Lot 8 — Règles d'alerte EXG FCT 04 (§9.4, D-14) — capture du 2026-12-09T16:29:46+01:00
+# Requêtes envoyées à Prometheus depuis un pod busybox éphémère du namespace monitoring.
+
+$ kubectl -n monitoring get prometheusrule asgard-exigences ; kubectl -n monitoring get servicemonitor cert-manager
+NAME               AGE
+asgard-exigences   2m1s
+NAME           AGE
+cert-manager   2m2s
+
+## 1. Règles chargées dans Prometheus (GET /api/v1/rules?type=alert, groupe asgard-exg-fct-04)
+groupe asgard-exg-fct-04, évalué toutes les 30s
+
+- AsgardNoeudIndisponible  [santé: ok, état: inactive, durée: 120s, sévérité: critical]
+  expr: max by (node) (kube_node_status_condition{condition="Ready",status="true"} == 0) or max by (node) (up{job="kubelet",metrics_path="/metrics"} == 0)
+  résumé: Nœud {{ $labels.node }} indisponible
+
+- AsgardEmargeRepliquesInsuffisantes  [santé: ok, état: inactive, durée: 60s, sévérité: critical]
+  expr: kube_deployment_status_replicas_available{namespace="emarge"} < 2
+  résumé: Émarge : {{ $labels.deployment }} n'a plus que {{ $value }} réplique(s) disponible(s)
+
+- AsgardCpuNoeudEleve  [santé: ok, état: inactive, durée: 300s, sévérité: warning]
+  expr: (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) * 100 * on (instance) group_left (nodename) node_uname_info > 85
+  résumé: CPU du nœud {{ $labels.nodename }} à {{ $value | printf "%.0f" }} %
+
+- AsgardCertificatExpireBientot  [santé: ok, état: inactive, durée: 300s, sévérité: warning]
+  expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < 14 * 24 * 3600
+  résumé: Certificat {{ $labels.namespace }}/{{ $labels.name }} expire dans moins de 14 jours
+
+## 2. Valeurs actuelles des expressions, sans le seuil
+$ kube_node_status_condition{condition="Ready",status="true"}
+   node=tyr-wk-02                                1.0
+   node=thor-wk-01                               1.0
+   node=odin-cp-01                               1.0
+$ up{job="kubelet",metrics_path="/metrics"}
+   node=odin-cp-01                               1.0
+   node=tyr-wk-02                                1.0
+   node=thor-wk-01                               1.0
+$ kube_deployment_status_replicas_available{namespace="emarge"}
+   deployment=emarge-web,namespace=emarge        2.0
+   deployment=emarge-api,namespace=emarge        2.0
+$ (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) * 100 * on (instance) group_left (nodename) node_uname_info
+   nodename=odin-cp-01                           14.6
+   nodename=thor-wk-01                           4.7
+   nodename=tyr-wk-02                            7.9
+$ (certmanager_certificate_expiration_timestamp_seconds - time()) / 86400
+   name=asgard-root-ca,namespace=cert-manager    3642.2
+   name=auth,namespace=identity                  83.8
+   name=emarge,namespace=emarge                  88.9
+   name=grafana,namespace=monitoring             89.0
+   name=asgard-intermediate-ca,namespace=cert-manager 1087.2
+   (seuils : nœud 0 pendant 2 min ; répliques < 2 pendant 1 min ; CPU > 85 % pendant 5 min ; certificat < 14 jours)
+
+## 3. Alertes Asgard actives
+   aucune
+
+## 4. Contrôle (ansible-playbook 24_alertes.yml, 2e passage)
+    - AsgardNoeudIndisponible  ok  inactive  120 s
+    - AsgardEmargeRepliquesInsuffisantes  ok  inactive  60 s
+    - AsgardCpuNoeudEleve  ok  inactive  300 s
+    - AsgardCertificatExpireBientot  ok  inactive  300 s
+odin-cp-01                 : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   

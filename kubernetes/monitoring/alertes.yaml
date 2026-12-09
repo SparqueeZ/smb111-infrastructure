@@ -1,0 +1,103 @@
+# Alertes de l'exigence EXG FCT 04 (lot 8, D-14), appliquées par ansible/24_alertes.yml.
+# Lu tel quel (lookup file) : les {{ }} des annotations appartiennent à Prometheus, pas à Jinja.
+#
+# Prometheus évalue ces règles toutes les 30 s. Une condition vraie pendant la durée « for »
+# rend l'alerte active ; Alertmanager la publie alors sur Discord (alertmanager-config.yaml).
+# Les règles du chart (KubeNodeNotReady, KubeDeploymentReplicasMismatch...) restent actives,
+# avec des délais plus longs (15 min) : celles-ci appliquent les seuils du cahier des charges.
+---
+# Métriques de cert-manager (dates d'expiration des certificats). honorLabels : le label
+# namespace de la métrique est celui du certificat, pas celui de cert-manager.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cert-manager
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  namespaceSelector:
+    matchNames: [cert-manager]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  endpoints:
+    - port: http-metrics
+      interval: 60s
+      honorLabels: true
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: asgard-exigences
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  groups:
+    - name: asgard-exg-fct-04
+      interval: 30s
+      rules:
+        # Nœud NotReady depuis plus de 2 minutes. Deux sources : l'état vu par l'API
+        # (kube-state-metrics) et la collecte du kubelet. La seconde couvre le cas où
+        # kube-state-metrics tournait sur le nœud tombé : sa métrique disparaît alors
+        # jusqu'à son redémarrage ailleurs.
+        - alert: AsgardNoeudIndisponible
+          expr: >-
+            max by (node) (kube_node_status_condition{condition="Ready", status="true"} == 0)
+            or
+            max by (node) (up{job="kubelet", metrics_path="/metrics"} == 0)
+          for: 2m
+          labels:
+            severity: critical
+            exigence: EXG-FCT-04
+          annotations:
+            summary: "Nœud {{ $labels.node }} indisponible"
+            description: >-
+              Le nœud {{ $labels.node }} n'est plus prêt depuis plus de 2 minutes.
+              Kubernetes replanifie ses pods sur les autres nœuds après 5 minutes.
+
+        # Moins de 2 répliques disponibles d'un Deployment d'Émarge depuis plus d'une minute :
+        # l'application tourne sans redondance, ou ne tourne plus.
+        - alert: AsgardEmargeRepliquesInsuffisantes
+          expr: kube_deployment_status_replicas_available{namespace="emarge"} < 2
+          for: 1m
+          labels:
+            severity: critical
+            exigence: EXG-FCT-04
+          annotations:
+            summary: "Émarge : {{ $labels.deployment }} n'a plus que {{ $value }} réplique(s) disponible(s)"
+            description: >-
+              Le Deployment {{ $labels.deployment }} a moins de 2 répliques disponibles depuis
+              plus d'une minute : une panne de plus rendrait le service indisponible.
+
+        # CPU d'un nœud au-dessus de 85 % pendant 5 minutes.
+        - alert: AsgardCpuNoeudEleve
+          expr: >-
+            (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[2m]))) * 100
+            * on (instance) group_left (nodename) node_uname_info
+            > 85
+          for: 5m
+          labels:
+            severity: warning
+            exigence: EXG-FCT-04
+          annotations:
+            summary: "CPU du nœud {{ $labels.nodename }} à {{ $value | printf \"%.0f\" }} %"
+            description: >-
+              Le CPU du nœud {{ $labels.nodename }} dépasse 85 % depuis plus de 5 minutes.
+
+        # Certificat expirant dans moins de 14 jours. cert-manager renouvelle 30 jours avant
+        # l'échéance : passé 14 jours, le renouvellement a échoué.
+        - alert: AsgardCertificatExpireBientot
+          expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < 14 * 24 * 3600
+          for: 5m
+          labels:
+            severity: warning
+            exigence: EXG-FCT-04
+          annotations:
+            summary: "Certificat {{ $labels.namespace }}/{{ $labels.name }} expire dans moins de 14 jours"
+            description: >-
+              Le certificat {{ $labels.name }} (namespace {{ $labels.namespace }}) expire dans
+              {{ $value | humanizeDuration }} : son renouvellement automatique a échoué
+              (kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }}).

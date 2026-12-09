@@ -17,6 +17,7 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
 | D-12 | Journaux : Loki monolithique sur volume local-path, Alloy en DaemonSet | 09/12/2026 | adoptée |
 | D-13 | Alertes : Alertmanager vers un salon Discord, webhook dans le vault | 09/12/2026 | adoptée |
+| D-14 | Règles d'alerte EXG FCT 04 : nœud, répliques d'Émarge, CPU, certificats | 09/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -290,7 +291,7 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 
 **Limites.**
 - Les données de Prometheus sont liées au worker qui porte le volume (local-path).
-- Les métriques d'Émarge (`emarge_*`) et de Keycloak ne sont pas encore collectées : il faut des ServiceMonitor, prévus avec les alertes (EXG FCT 04).
+- Les métriques d'Émarge et de Keycloak ne sont pas encore collectées. Celles d'Émarge le seront avec la démonstration de mise à l'échelle ; les alertes de D-14 n'en ont pas besoin (cert-manager, lui, est collecté depuis D-14).
 - Grafana garde son dernier rôle Keycloak jusqu'à la connexion suivante : retirer quelqu'un de `k8s-admins` ne lui retire Admin qu'à sa reconnexion.
 
 ## D-12 — Journaux
@@ -350,3 +351,29 @@ Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanag
 - Alertmanager est sans volume : un redémarrage perd les silences et l'état des notifications. Une alerte encore active est alors republiée.
 - Les heures des messages sont en UTC.
 - Si Discord ou la sortie HTTPS du lab est indisponible, les notifications échouent (`alertmanager_notifications_failed_total`). Les alertes restent visibles dans Alertmanager et Grafana.
+
+## D-14 — Règles d'alerte EXG FCT 04
+
+**Décision.** Quatre règles Prometheus, dans la PrometheusRule `monitoring/asgard-exigences` (`kubernetes/monitoring/alertes.yaml`), appliquées par `ansible/24_alertes.yml`. Les seuils sont ceux du cahier des charges.
+
+| Alerte | Condition | Durée | Sévérité |
+|---|---|---|---|
+| `AsgardNoeudIndisponible` | nœud non prêt, ou kubelet injoignable | 2 min | critical |
+| `AsgardEmargeRepliquesInsuffisantes` | moins de 2 répliques disponibles d'un Deployment d'Émarge | 1 min | critical |
+| `AsgardCpuNoeudEleve` | CPU d'un nœud au-dessus de 85 % | 5 min | warning |
+| `AsgardCertificatExpireBientot` | certificat expirant dans moins de 14 jours | 5 min | warning |
+
+Prometheus évalue les règles toutes les 30 s. Une condition qui reste vraie pendant toute la durée rend l'alerte active. Alertmanager la publie alors sur Discord (D-13), puis publie « RÉSOLU » au retour à la normale.
+
+**Choix.**
+- **Nœud : deux sources.** L'état « Ready » vient de kube-state-metrics. Si kube-state-metrics tournait sur le nœud tombé, cette mesure disparaît jusqu'à ce qu'il redémarre ailleurs, environ 5 minutes. La collecte du kubelet (`up == 0`) prend alors le relais.
+- **Répliques d'Émarge : seuil fixe de 2,** et non « moins que demandé ». Réduire volontairement Émarge à 1 réplique doit aussi alerter : l'application n'a plus de redondance.
+- **Certificats.** cert-manager renouvelle 30 jours avant l'échéance. Un certificat à moins de 14 jours signifie donc que le renouvellement a échoué. Ses métriques sont maintenant collectées (ServiceMonitor `monitoring/cert-manager`, toutes les 60 s).
+- **Règles du chart conservées.** kube-prometheus-stack fournit déjà `KubeNodeNotReady`, `KubeDeploymentReplicasMismatch`, etc., avec des délais de 15 minutes. Elles restent actives : elles couvrent d'autres cas et doublent les nôtres si une panne dure.
+- **Fichier lu tel quel.** Comme pour Alertmanager, les modèles `{{ $labels.node }}` des annotations appartiennent à Prometheus.
+
+**Vérification.** `24_alertes.yml` attend que les 4 règles soient chargées et saines, et que l'expiration des certificats soit connue de Prometheus. Capture : [lot8-alertes-regles.txt](../captures/lot8-alertes-regles.txt). Elle contient les règles telles que Prometheus les a chargées, les valeurs actuelles de chaque expression sans son seuil, et aucune alerte active. Les règles sont aussi visibles dans Grafana, menu Alerting, Alert rules, source Prometheus.
+
+**Limites.**
+- `AsgardEmargeRepliquesInsuffisantes` repose sur kube-state-metrics : si celui-ci est arrêté, l'alerte se tait. La règle du chart `TargetDown` le signale alors après 10 minutes.
+- Le CPU est une moyenne de tous les cœurs du nœud : un seul cœur saturé ne déclenche rien.

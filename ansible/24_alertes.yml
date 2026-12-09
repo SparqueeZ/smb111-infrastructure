@@ -1,0 +1,89 @@
+---
+# Lot 8 — alertes de l'exigence EXG FCT 04 (D-14).
+# Prérequis : 22_monitoring.yml (Prometheus, Alertmanager vers Discord).
+# Règles : kubernetes/monitoring/alertes.yaml (lu tel quel : les {{ }} sont à Prometheus).
+- name: Alertes
+  hosts: control_plane
+  become: true
+  tags: [monitoring, alertes]
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  tasks:
+    - name: Appliquer les règles d'alerte et la collecte de cert-manager
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/alertes.yaml') | from_yaml_all | list }}"
+
+- name: Contrôler les alertes
+  hosts: control_plane
+  become: true
+  tags: [monitoring, alertes, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    # Même méthode que 22_monitoring.yml : requête depuis un pod busybox du namespace.
+    controle_pod: controle-alertes
+    controle_image: "{{ local_path_helper_image }}"
+    alertes_attendues:
+      - AsgardNoeudIndisponible
+      - AsgardEmargeRepliquesInsuffisantes
+      - AsgardCpuNoeudEleve
+      - AsgardCertificatExpireBientot
+  tasks:
+    # L'operator recharge Prometheus en quelques secondes ; cert-manager est collecté toutes
+    # les 60 s. On attend que les 4 règles soient chargées et saines, et que l'expiration
+    # des certificats soit connue.
+    - name: Attendre les règles dans Prometheus
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
+          -- sh -c 'wget -qO- "http://kps-prometheus:9090/api/v1/rules?type=alert" && echo &&
+          wget -qO- "http://kps-prometheus:9090/api/v1/query?query=count(certmanager_certificate_expiration_timestamp_seconds)"'
+          >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+          kubectl -n monitoring logs {{ controle_pod }}
+        executable: /bin/bash
+      register: prometheus_regles
+      changed_when: false
+      until: >-
+        prometheus_regles.rc == 0 and
+        (regles | selectattr('health', 'equalto', 'ok') | map(attribute='name') | list
+         | intersect(alertes_attendues) | length) == alertes_attendues | length and
+        ((prometheus_regles.stdout_lines | last | from_json).data.result | length) == 1
+      retries: 18
+      delay: 10
+      ignore_errors: true
+      vars:
+        regles: >-
+          {{ (prometheus_regles.stdout_lines | first | from_json).data.groups
+             | selectattr('name', 'equalto', 'asgard-exg-fct-04') | map(attribute='rules') | flatten }}
+
+    - name: Supprimer le pod de contrôle
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, delete, pod, "{{ controle_pod }}", --ignore-not-found]
+      changed_when: false
+
+    - name: Lister les règles et leur état
+      ansible.builtin.debug:
+        msg: >-
+          {{ regles | map(attribute='name')
+             | zip(regles | map(attribute='health'), regles | map(attribute='state'),
+                   regles | map(attribute='duration') | map('int') | map('string') | map('regex_replace', '$', ' s'))
+             | map('join', '  ') | list }}
+      vars:
+        regles: >-
+          {{ (prometheus_regles.stdout_lines | first | from_json).data.groups
+             | selectattr('name', 'equalto', 'asgard-exg-fct-04') | map(attribute='rules') | flatten }}
+      when: prometheus_regles.rc == 0
+
+    - name: Exiger les règles chargées et saines
+      ansible.builtin.assert:
+        that: prometheus_regles is succeeded
+        fail_msg: >-
+          Règles absentes, en erreur, ou cert-manager non collecté : voir l'onglet Alerts de
+          Prometheus et kubectl -n monitoring get prometheusrule asgard-exigences.
+        quiet: true
