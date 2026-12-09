@@ -1,0 +1,140 @@
+---
+# Lot 8 — journaux : Loki (stockage) et Alloy (collecte) dans le namespace monitoring (D-12).
+# Prérequis :
+#   - 22_monitoring.yml : CRD ServiceMonitor de l'operator, source de données Loki de Grafana ;
+#   - 08_platform.yml : StorageClass local-path.
+# Valeurs : kubernetes/monitoring/loki-values.yaml, alloy-values.yaml (gabarits Jinja) et
+# alloy/config.alloy (lu tel quel).
+# Réseau : Alloy -> Loki et Grafana -> Loki restent dans le namespace monitoring, autorisés
+# par depuis-monitoring (19_network_policies.yml) ; aucune règle à ajouter.
+- name: Journaux
+  hosts: control_plane
+  become: true
+  tags: [monitoring, journaux]
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    alloy_values: >-
+      {{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/alloy-values.yaml') | from_yaml
+         | combine({'alloy': {'configMap': {'content':
+             lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/alloy/config.alloy')}}},
+           recursive=true) }}
+  module_defaults:
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+  tasks:
+    - name: Déployer Loki
+      kubernetes.core.helm:
+        name: loki
+        chart_ref: loki
+        chart_repo_url: https://grafana.github.io/helm-charts
+        chart_version: "{{ loki_chart_version }}"
+        release_namespace: monitoring
+        values: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/monitoring/loki-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 10m
+
+    - name: Déployer Alloy
+      kubernetes.core.helm:
+        name: alloy
+        chart_ref: alloy
+        chart_repo_url: https://grafana.github.io/helm-charts
+        chart_version: "{{ alloy_chart_version }}"
+        release_namespace: monitoring
+        values: "{{ alloy_values }}"
+        wait: true
+        timeout: 10m
+
+- name: Contrôler la collecte des journaux
+  hosts: control_plane
+  become: true
+  tags: [monitoring, journaux, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    # Même méthode que 22_monitoring.yml : requête depuis un pod busybox du namespace.
+    controle_pod: controle-journaux
+    controle_image: "{{ local_path_helper_image }}"
+    # Lignes reçues par pod du namespace emarge sur 24 h.
+    requete_emarge: 'sum by (pod) (count_over_time({namespace="emarge"}[24h]))'
+  tasks:
+    - name: Attendre Loki
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, wait, --for=condition=Ready, pod/loki-0, --timeout=300s]
+      changed_when: false
+
+    - name: Lister les pods en service d'Émarge
+      kubernetes.core.k8s_info:
+        kubeconfig: /etc/kubernetes/admin.conf
+        kind: Pod
+        namespace: emarge
+        field_selectors: [status.phase=Running]
+      register: emarge_pods
+
+    # Alloy lit les fichiers existants depuis le début. Loki ne cherche en mémoire que les
+    # 3 dernières heures (query_ingesters_within) : une ligne plus ancienne, relue au premier
+    # démarrage, n'apparaît qu'une fois écrite sur le volume, au plus 30 min après (D-12).
+    # En service, les lignes ont quelques secondes : visibles aussitôt.
+    - name: Attendre les journaux de chaque pod d'Émarge dans Loki
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
+          -- wget -qO- 'http://loki:3100/loki/api/v1/query?query={{ requete_emarge | urlencode }}' >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+          kubectl -n monitoring logs {{ controle_pod }}
+        executable: /bin/bash
+      register: loki_emarge
+      changed_when: false
+      until: >-
+        loki_emarge.rc == 0 and
+        (pods_attendus | difference((loki_emarge.stdout | from_json).data.result | map(attribute='metric.pod') | list)
+         | length) == 0
+      retries: 12
+      delay: 10
+      ignore_errors: true
+      vars:
+        pods_attendus: "{{ emarge_pods.resources | map(attribute='metadata.name') | list }}"
+
+    - name: Supprimer le pod de contrôle
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, delete, pod, "{{ controle_pod }}", --ignore-not-found]
+      changed_when: false
+
+    - name: Lister les lignes reçues par pod d'Émarge
+      ansible.builtin.debug:
+        msg: >-
+          {{ resultats | map(attribute='metric.pod')
+             | zip(resultats | map(attribute='value') | map('last'))
+             | map('join', '  ') | sort | list }}
+      vars:
+        resultats: "{{ (loki_emarge.stdout | from_json).data.result }}"
+      when: loki_emarge.rc == 0
+
+    - name: Exiger les journaux de tous les pods d'Émarge
+      ansible.builtin.assert:
+        that: loki_emarge is succeeded
+        fail_msg: >-
+          Des pods d'Émarge n'ont pas de journaux dans Loki : vérifier les pods Alloy
+          (kubectl -n monitoring logs ds/alloy) et l'interface d'Alloy (port 12345).
+        quiet: true
+
+- name: Contrôler la source Loki de Grafana
+  hosts: control_plane
+  tags: [monitoring, journaux, check]
+  tasks:
+    # Compte admin local : l'API de santé des sources exige un rôle d'administration.
+    - name: Grafana interroge Loki
+      ansible.builtin.uri:
+        url: "https://{{ grafana_hostname }}/api/datasources/uid/loki/health"
+        url_username: admin
+        url_password: "{{ vault_grafana_admin_password }}"
+        force_basic_auth: true
+      register: grafana_loki
+      until: grafana_loki.status == 200
+      retries: 6
+      delay: 10
+      no_log: true

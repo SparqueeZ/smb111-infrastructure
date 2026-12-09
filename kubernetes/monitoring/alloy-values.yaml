@@ -1,0 +1,52 @@
+# Valeurs du chart grafana/alloy (version : alloy_chart_version), déployé par
+# ansible/23_journaux.yml dans le namespace monitoring. Gabarit Jinja.
+# La configuration d'Alloy est dans alloy/config.alloy : le playbook l'insère dans
+# alloy.configMap.content.
+#
+# Un pod Alloy par nœud (DaemonSet), control plane compris : chacun lit les fichiers de
+# journaux des conteneurs de son nœud (/var/log/pods) et les envoie à Loki.
+fullnameOverride: alloy
+
+# CRD PodLogs non utilisée : la collecte se fait par découverte des pods.
+crds:
+  create: false
+
+alloy:
+  # Données d'Alloy (positions de lecture de chaque fichier) sur le nœud : un pod Alloy
+  # redémarré reprend où il s'était arrêté. Dans le conteneur (/tmp, valeur du chart), il
+  # relirait tous les journaux du nœud à chaque redémarrage : doublons dans Loki et rafale
+  # d'envoi.
+  storagePath: /var/lib/alloy
+  mounts:
+    # /var/log de l'hôte, en lecture seule.
+    varlog: true
+    extra:
+      - name: donnees-alloy
+        mountPath: /var/lib/alloy
+  # Pas de statistiques d'usage envoyées à Grafana Labs.
+  enableReporting: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+
+controller:
+  type: daemonset
+  volumes:
+    extra:
+      - name: donnees-alloy
+        hostPath:
+          path: /var/lib/alloy
+          type: DirectoryOrCreate
+  # Odin porte la marque du control plane : sans cette tolérance, ni etcd, ni l'API server,
+  # ni Keycloak ne seraient collectés.
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+# Métriques d'Alloy collectées par Prometheus.
+serviceMonitor:
+  enabled: true

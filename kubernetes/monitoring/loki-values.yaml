@@ -1,0 +1,88 @@
+# Valeurs du chart grafana/loki (version : loki_chart_version), déployé par
+# ansible/23_journaux.yml dans le namespace monitoring. Gabarit Jinja.
+#
+# Mode monolithique (SingleBinary) : un seul pod fait tout (réception, stockage, requêtes,
+# compaction). Le chart vise par défaut un Loki distribué sur stockage objet (S3), avec
+# passerelle nginx et caches memcached : surdimensionné pour 3 VM, on coupe tout cela.
+# Les journaux sont stockés sur un volume local-path, comme les données de Prometheus.
+deploymentMode: SingleBinary
+fullnameOverride: loki
+
+loki:
+  # Une seule organisation (tenant) : pas d'en-tête X-Scope-OrgID à fournir. L'accès est
+  # limité par le refus entrant par défaut du namespace monitoring (lot 7).
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-12-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  # Rétention de 7 jours, comme Prometheus : le compacteur supprime les journaux plus anciens.
+  # Débit de réception : 4 Mo/s par défaut. Au premier démarrage, chaque Alloy envoie tout
+  # l'historique de son nœud ; au-delà du plafond, Loki refuse (429) et Alloy finit par
+  # abandonner des lots (constaté le 08/12/2026 : journaux d'un pod d'Émarge perdus).
+  limits_config:
+    retention_period: 168h
+    ingestion_rate_mb: 16
+    ingestion_burst_size_mb: 32
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  # Pas de statistiques d'usage envoyées à Grafana Labs.
+  analytics:
+    reporting_enabled: false
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    storageClass: local-path
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# Composants du mode distribué : aucun réplica.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Passerelle nginx, caches memcached, canari et test helm : inutiles en monolithique.
+gateway:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+
+# Pas de règles d'alerte sur les journaux : les alertes viennent de Prometheus (EXG FCT 04).
+ruler:
+  enabled: false
+sidecar:
+  rules:
+    enabled: false
+
+# Métriques de Loki collectées par Prometheus (ServiceMonitor pris dans tous les namespaces).
+monitoring:
+  serviceMonitor:
+    enabled: true
+    metricsInstance:
+      enabled: false
