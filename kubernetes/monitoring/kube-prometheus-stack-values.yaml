@@ -111,6 +111,15 @@ grafana:
     limits:
       memory: 384Mi
   defaultDashboardsTimezone: Europe/Paris
+  # Journaux (23_journaux.yml, D-12) : Loki monolithique du même namespace.
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring.svc:3100
+      jsonData:
+        maxLines: 1000
 
 # --- Cibles propres à kubeadm ---
 # Pods statiques d'Odin : le chart crée un Service sans sélecteur vers ces adresses.

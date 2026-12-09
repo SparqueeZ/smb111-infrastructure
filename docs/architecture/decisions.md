@@ -15,6 +15,7 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-09 | Keycloak 26.8.2 : manifeste sans chart, une réplique, realm décrit par Ansible | 03/12/2026 | adoptée |
 | D-10 | Kubernetes authentifie par Keycloak : AuthenticationConfiguration, préfixe `oidc:`, RBAC par groupe | 03/12/2026 | adoptée |
 | D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
+| D-12 | Journaux : Loki monolithique sur volume local-path, Alloy en DaemonSet | 09/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -136,6 +137,8 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 | Keycloak | 26.8.2 (image `quay.io/keycloak/keycloak`) | relevé du 03/12/2026 : indépendant de la version de Kubernetes ; manifeste écrit à la main, sans chart (D-09) ; fonctionne |
 | kube-apiserver, authentification OIDC | 1.37.2 | `AuthenticationConfiguration` en `apiserver.config.k8s.io/v1` ; fonctionne (D-10) |
 | kube-prometheus-stack | chart 94.6.0 (operator v0.95.2, Prometheus 3.16.0) | relevé du 08/12/2026 : contrainte du chart : Kubernetes 1.25 ou plus ; fonctionne, 28 cibles UP (D-11) |
+| Loki | chart 7.7.0 (Loki 3.6.11) | relevé du 09/12/2026 : mode monolithique ; fonctionne (D-12) |
+| Alloy | chart 1.16.0 (Alloy v1.22.0) | relevé du 09/12/2026 : fonctionne sur les 3 nœuds (D-12) |
 
 **Décision.** Garder Kubernetes 1.37 et cert-manager 1.21.3. Revoir cert-manager à la publication de la 1.22.
 
@@ -288,3 +291,32 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 - Les données de Prometheus sont liées au worker qui porte le volume (local-path).
 - Les métriques d'Émarge (`emarge_*`) et de Keycloak ne sont pas encore collectées : il faut des ServiceMonitor, prévus avec les alertes (EXG FCT 04).
 - Grafana garde son dernier rôle Keycloak jusqu'à la connexion suivante : retirer quelqu'un de `k8s-admins` ne lui retire Admin qu'à sa reconnexion.
+
+## D-12 — Journaux
+
+**Décision.** Journaux des pods centralisés dans **Loki**, collectés par **Alloy**. Les deux sont dans le namespace `monitoring`, déployés par `ansible/23_journaux.yml`.
+- Loki : chart 7.7.0, mode monolithique (un seul pod, `loki-0`), volume local-path de 10 Gi, rétention 7 jours comme Prometheus. Valeurs : `kubernetes/monitoring/loki-values.yaml`.
+- Alloy : chart 1.16.0, un pod par nœud, control plane compris. Chaque pod lit les fichiers `/var/log/pods` de son nœud, ajoute des étiquettes et envoie à Loki. Configuration : `kubernetes/monitoring/alloy/config.alloy`.
+- Étiquettes : `namespace`, `pod`, `container`, `node`, `app`. Loki n'indexe que les étiquettes : on les garde peu nombreuses et stables, le texte se filtre à la requête (`|= "ERROR"`).
+- Grafana interroge Loki par la source de données `Loki` (uid `loki`), déclarée dans les valeurs de kube-prometheus-stack.
+- Prometheus collecte les métriques de Loki et d'Alloy (ServiceMonitor).
+- Réseau : Alloy vers Loki et Grafana vers Loki restent dans le namespace `monitoring`, déjà autorisés par `depuis-monitoring`. Aucune règle ajoutée.
+
+**Pourquoi le mode monolithique.** Le chart vise par défaut un Loki distribué : stockage objet S3, passerelle nginx, caches memcached, plus de dix pods. Pour 3 VM et quelques Mo de journaux par jour, un seul pod suffit. Limite : pas de haute disponibilité, comme Prometheus.
+
+**Pourquoi Alloy.** Promtail, l'ancien collecteur de Loki, est abandonné par Grafana Labs ; Alloy le remplace. La collecte par fichiers sur le nœud ne charge pas l'API server, contrairement à la lecture des journaux par l'API (`kubectl logs`).
+
+**Problèmes rencontrés au premier démarrage (09/12/2026).**
+- Au démarrage, chaque Alloy relit tout l'historique de son nœud, jusqu'à fin novembre. Loki refusait les lignes de plus de 7 jours (400) et dépassait son débit de 4 Mo/s (429). Alloy abandonnait alors des lots entiers, lignes valides comprises : les journaux d'un pod d'Émarge manquaient. Corrections :
+  - Alloy jette lui-même les lignes plus vieilles que la rétention (`stage.drop`) ;
+  - le débit de Loki passe à 16 Mo/s, avec des pointes à 32 Mo/s ;
+  - Alloy garde ses positions de lecture sur le nœud (`/var/lib/alloy`) : un pod redémarré reprend où il s'était arrêté, sans tout relire ni créer de doublons.
+- Une fois corrigé, Loki et les positions d'Alloy ont été remis à zéro (7 minutes de données, toutes encore sur les nœuds), puis tout a été recollecté.
+
+**Vérification.** `23_journaux.yml` demande à Loki le nombre de lignes par pod du namespace `emarge` sur 24 h. Il exige que chaque pod en service d'Émarge, donc les deux répliques de l'API et du web, y figure. Il vérifie aussi que Grafana joint Loki. Capture : [lot8-journaux.txt](../captures/lot8-journaux.txt).
+
+**Limites.**
+- Les journaux sont liés au worker qui porte le volume (local-path), comme les données de Prometheus.
+- Au premier démarrage, les lignes de plus de 3 h relues par Alloy restent invisibles jusqu'à ce que Loki les écrive sur le volume, au plus 30 minutes. Loki ne cherche en mémoire que les 3 dernières heures. En service, les lignes sont visibles en quelques secondes.
+- Les lignes plus vieilles que 7 jours ne sont pas reprises.
+- Pas d'alerte sur le contenu des journaux : les alertes viennent de Prometheus (EXG FCT 04).

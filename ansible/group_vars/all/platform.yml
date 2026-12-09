@@ -29,6 +29,8 @@ dns_app_names:
 # Lot 8 — supervision (22_monitoring.yml) : Prometheus, Alertmanager, Grafana.
 kube_prometheus_stack_chart_version: 94.6.0
 grafana_hostname: "grafana.{{ asgard_domain }}"
+loki_chart_version: 7.7.0
+alloy_chart_version: 1.16.0
 
 # PostgreSQL (13_postgres.yml, décision D-05).
 postgres_image: docker.io/library/postgres:18.7-trixie

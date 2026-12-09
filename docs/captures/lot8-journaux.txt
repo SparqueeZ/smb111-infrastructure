@@ -1,0 +1,62 @@
+# Lot 8 — Journaux : Loki et Alloy (§9.3, D-12) — capture du 2026-12-09T00:37:12+01:00
+# Requêtes envoyées à Loki depuis un pod busybox éphémère du namespace monitoring.
+
+## 1. Composants
+$ kubectl -n monitoring get pods -o wide -l "app.kubernetes.io/name in (loki,alloy)"
+NAME         READY  STATUS   RESTARTS  NODE
+alloy-jdfpw  2/2    Running  0         tyr-wk-02
+alloy-k8hkp  2/2    Running  0         odin-cp-01
+alloy-z72pf  2/2    Running  0         thor-wk-01
+loki-0       1/1    Running  0         thor-wk-01
+
+$ kubectl -n monitoring get pvc storage-loki-0
+NAME             STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+storage-loki-0   Bound    pvc-07bcfa2a-d3d2-4985-bc6c-a3c52ddef81c   10Gi       RWO            local-path     <unset>                 8m27s
+
+## 2. Validation : journaux d'Émarge par pod (24 h)
+$ kubectl -n emarge get pods
+NAME                         STATUS     NODE
+emarge-api-64df7748bc-dv7xh  Running    tyr-wk-02
+emarge-api-64df7748bc-k4r9w  Running    thor-wk-01
+emarge-migrate-1-0-0-zl4bf   Completed  thor-wk-01
+emarge-migrate-1-0-1-bm4rj   Completed  thor-wk-01
+emarge-migrate-1-0-2-kldhd   Completed  thor-wk-01
+emarge-seed-4v98r            Completed  thor-wk-01
+emarge-web-86cc79987c-qdsp7  Running    thor-wk-01
+emarge-web-86cc79987c-xrqq6  Running    tyr-wk-02
+
+LogQL : sum by (pod) (count_over_time({namespace="emarge"}[24h]))
+  emarge-api-64df7748bc-dv7xh      44 lignes
+  emarge-api-64df7748bc-k4r9w      43 lignes
+  emarge-migrate-1-0-0-zl4bf       2 lignes
+  emarge-migrate-1-0-1-bm4rj       1 lignes
+  emarge-migrate-1-0-2-kldhd       1 lignes
+  emarge-seed-4v98r                1 lignes
+  emarge-web-86cc79987c-qdsp7      4975 lignes
+  emarge-web-86cc79987c-xrqq6      4976 lignes
+
+LogQL : {namespace="emarge", container="api"} — dernière ligne de chaque réplique de l'API
+  [tyr-wk-02] emarge-api-64df7748bc-dv7xh
+    {"level":"warn","time":"2026-12-08T23:34:10.275Z","pod":"emarge-api-64df7748bc-dv7xh","req":{"id":"f6a22150-de70-4d63-b1ed-39f6d58b3e75","method":"GET","url":"/api/metrics"},"res":{"statusCode":401},"responseTime":2,"msg":"request
+  [thor-wk-01] emarge-api-64df7748bc-k4r9w
+    {"level":"warn","time":"2026-12-08T16:30:31.882Z","pod":"emarge-api-64df7748bc-k4r9w","req":{"id":"da961e90-0ac8-4874-9e71-09d3deee76ac","method":"GET","url":"/api/seances?du=2026-12-08&au=2026-12-15"},"res":{"statusCode":401},"re
+
+## 3. Collecte de Loki et d'Alloy par Prometheus
+Extrait de: ansible-playbook 22_monitoring.yml --tags check
+    - alloy  http://10.244.24.211:12345/metrics  up
+    - alloy  http://10.244.251.149:12345/metrics  up
+    - alloy  http://10.244.82.71:12345/metrics  up
+    - monitoring/loki  http://10.244.24.210:3100/metrics  up
+  cibles actives : 32, toutes UP
+
+## 4. Contrôle complet (ansible-playbook 23_journaux.yml)
+    - emarge-api-64df7748bc-dv7xh  44
+    - emarge-api-64df7748bc-k4r9w  43
+    - emarge-migrate-1-0-0-zl4bf  2
+    - emarge-migrate-1-0-1-bm4rj  1
+    - emarge-migrate-1-0-2-kldhd  1
+    - emarge-seed-4v98r  1
+    - emarge-web-86cc79987c-qdsp7  4968
+    - emarge-web-86cc79987c-xrqq6  4967
+odin-cp-01                 : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+  dont « Grafana interroge Loki » : /api/datasources/uid/loki/health = 200
