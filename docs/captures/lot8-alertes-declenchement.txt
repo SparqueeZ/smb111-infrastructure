@@ -1,0 +1,53 @@
+# Lot 8 — Déclenchement réel des alertes EXG FCT 04 (§9.4, D-14) — capture du 2026-12-09T17:27:01+01:00
+# Playbook : ansible/25_declencher_alertes.yml, une étiquette par panne. Heures en UTC (Paris = UTC+1).
+# Chaque panne : provoquée, alerte active dans Prometheus, message Discord, réparation,
+# alerte inactive, message RÉSOLU (au regroupement suivant d'Alertmanager, jusqu'à 5 min).
+
+## 1. Émarge réduit à une réplique — ansible-playbook 25_declencher_alertes.yml --tags panne-repliques
+Alerte AsgardEmargeRepliquesInsuffisantes (moins de 2 répliques pendant 1 min, critical).
+  15:51:24 panne : emarge-api réduit à 1 réplique
+  15:53:11 alerte active, 15:53:30 message Discord envoyé
+  15:53:42 réparation : 2 répliques disponibles
+  15:54:11 alerte inactive, 15:58:38 message RÉSOLU envoyé
+odin-cp-01                 : ok=19   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+## 2. CPU de tyr saturé — --tags panne-cpu
+Alerte AsgardCpuNoeudEleve (CPU > 85 % pendant 5 min, warning). 4 boucles infinies sur les 4 cœurs de tyr.
+  16:02:02 panne : 4 boucles infinies sur tyr-wk-02
+  16:09:03 alerte active, 16:09:35 message Discord envoyé
+  16:09:47 réparation : charge arrêtée
+  16:10:30 alerte inactive, 16:14:31 message RÉSOLU envoyé
+odin-cp-01                 : ok=22   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+## 3. Worker tyr arrêté — --tags panne-noeud
+Alerte AsgardNoeudIndisponible (nœud non prêt ou kubelet injoignable pendant 2 min, critical).
+kubelet et containerd arrêtés, conteneurs tués : vu de Kubernetes, le nœud est mort.
+  16:14:54 panne : kubelet et containerd arrêtés sur tyr-wk-02
+  16:17:34 alerte active, 16:18:07 message Discord envoyé
+  avant : keycloak-59b78f4984-l7df7      tyr-wk-02 ; kps-grafana-7f66c5867f-z2llg   tyr-wk-02
+  16:18:14 réparation : tyr-wk-02 redémarré
+  16:19:10 alerte inactive, 16:22:31 message RÉSOLU envoyé
+odin-cp-01                 : ok=25   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+Détail de la replanification (tolérance de 30 s, D-15) :
+$ kubectl get events --field-selector involvedObject.name=tyr-wk-02 (NotReady)
+2026-12-09T16:15:38Z   NodeNotReady
+$ kubectl get pods -A -l "app.kubernetes.io/name in (keycloak,grafana)" (création et passage à prêt)
+  keycloak-59b78f4984-42w45 sur thor-wk-01 : créé 2026-12-09T16:16:08Z, prêt 2026-12-09T16:16:43Z
+  kps-grafana-7f66c5867f-tffpf sur thor-wk-01 : créé 2026-12-09T16:16:08Z, prêt 2026-12-09T16:16:19Z
+  Panne 16:14:54, NotReady 16:15:38 (+44 s), pods recréés sur thor 16:16:08 (30 s après NotReady),
+  Grafana prêt 16:16:19, Keycloak prêt 16:16:43 : moins de 2 min de coupure (environ 6 min sans la tolérance).
+  La réplique d'Émarge de tyr n'a pas pu repartir ailleurs (anti-affinité : une réplique par worker) :
+  Émarge a servi sur sa réplique de thor jusqu'au retour de tyr.
+
+## 4. État après les trois pannes
+NAME         STATUS   ROLES           AGE   VERSION
+odin-cp-01   Ready    control-plane   28d   v1.37.2
+thor-wk-01   Ready    <none>          28d   v1.37.2
+tyr-wk-02    Ready    <none>          28d   v1.37.2
+$ kubectl get pods -A | grep -vE "Running|Completed"
+  (aucun pod en erreur)
+$ curl https://emarge.asgard.internal/
+  HTTP 200
+
+Captures du salon Discord : docs/captures/lot8-alertes-discord-*.png
