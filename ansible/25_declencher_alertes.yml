@@ -1,0 +1,286 @@
+---
+# Lot 8 — déclenchement réel des alertes EXG FCT 04 (D-14), rejouable en soutenance.
+# Chaque panne est un jeu à part, lancé seulement par son étiquette :
+#   ansible-playbook 25_declencher_alertes.yml --tags panne-repliques   (~5 à 8 min)
+#   ansible-playbook 25_declencher_alertes.yml --tags panne-cpu         (~10 à 15 min)
+#   ansible-playbook 25_declencher_alertes.yml --tags panne-noeud       (~8 à 12 min)
+# Déroulé : provoquer la panne, attendre l'alerte active puis son message Discord, réparer,
+# attendre l'alerte inactive puis le message « RÉSOLU ». La chronologie s'affiche en UTC.
+# La panne de nœud vise tyr : thor porte Prometheus, Alertmanager et PostgreSQL (D-11).
+# Prérequis : 24_alertes.yml.
+
+# Pod de contrôle (requêtes à Prometheus et Alertmanager) : sur le control plane, toujours
+# debout pendant ces pannes.
+
+- name: Panne — Émarge réduit à une réplique
+  hosts: control_plane
+  become: true
+  tags: [never, panne-repliques]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    alerte: AsgardEmargeRepliquesInsuffisantes
+    controle_sur_odin: &controle_sur_odin
+      apiVersion: v1
+      spec:
+        nodeSelector:
+          node-role.kubernetes.io/control-plane: ""
+        tolerations:
+          - key: node-role.kubernetes.io/control-plane
+            operator: Exists
+            effect: NoSchedule
+  tasks:
+    - name: Réduire l'API d'Émarge à une réplique
+      ansible.builtin.shell:
+        cmd: kubectl -n emarge scale deployment emarge-api --replicas=1 >/dev/null && date -u +%T
+      register: panne_debut
+      changed_when: true
+
+    - name: Suivre l'alerte jusqu'à son envoi
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: active
+        essais: 30
+
+    - name: Retenir l'alerte
+      ansible.builtin.set_fact:
+        chrono_alerte: "{{ heure_etat }} alerte active, {{ heure_discord }} message Discord envoyé"
+
+    - name: Rétablir deux répliques
+      ansible.builtin.shell:
+        cmd: >-
+          kubectl -n emarge scale deployment emarge-api --replicas=2 >/dev/null &&
+          kubectl -n emarge rollout status deployment emarge-api --timeout=180s >/dev/null && date -u +%T
+      register: panne_fin
+      changed_when: true
+
+    - name: Suivre le retour à la normale
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: inactive
+        essais: 30
+
+    - name: Chronologie (UTC)
+      ansible.builtin.debug:
+        msg:
+          - "{{ panne_debut.stdout }} panne : emarge-api réduit à 1 réplique"
+          - "{{ chrono_alerte }}"
+          - "{{ panne_fin.stdout }} réparation : 2 répliques disponibles"
+          - "{{ heure_etat }} alerte inactive, {{ heure_discord }} message RÉSOLU envoyé"
+
+- name: Panne — CPU de tyr saturé
+  hosts: control_plane
+  become: true
+  tags: [never, panne-cpu]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    alerte: AsgardCpuNoeudEleve
+    controle_sur_odin: *controle_sur_odin
+    noeud_charge: tyr-wk-02
+    # Une boucle infinie par cœur (4 cœurs). Demande de CPU minime : le pod se place sans
+    # rien réserver et prend tout le CPU libre.
+    charge:
+      - apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: demo-charge
+          labels:
+            app.kubernetes.io/part-of: asgard
+      - apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: charge-cpu
+          namespace: demo-charge
+        spec:
+          replicas: 4
+          selector:
+            matchLabels:
+              app.kubernetes.io/name: charge-cpu
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/name: charge-cpu
+            spec:
+              nodeSelector:
+                kubernetes.io/hostname: "{{ noeud_charge }}"
+              automountServiceAccountToken: false
+              terminationGracePeriodSeconds: 0
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65534
+                seccompProfile:
+                  type: RuntimeDefault
+              containers:
+                - name: boucle
+                  image: "{{ local_path_helper_image }}"
+                  command: [sh, -c, "while :; do :; done"]
+                  resources:
+                    requests:
+                      cpu: 10m
+                      memory: 8Mi
+                    limits:
+                      memory: 16Mi
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities:
+                      drop: [ALL]
+  tasks:
+    - name: Créer le namespace de la charge
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition: "{{ charge[0] }}"
+
+    - name: Lancer la charge CPU sur tyr
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition: "{{ charge[1] }}"
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+
+    - name: Noter le début de la charge
+      ansible.builtin.command: date -u +%T
+      register: panne_debut
+      changed_when: false
+
+    # 5 min de seuil + la fenêtre de 2 min du calcul.
+    - name: Suivre l'alerte jusqu'à son envoi
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: active
+        essais: 72
+
+    - name: Retenir l'alerte
+      ansible.builtin.set_fact:
+        chrono_alerte: "{{ heure_etat }} alerte active, {{ heure_discord }} message Discord envoyé"
+
+    - name: Arrêter la charge
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: demo-charge
+        wait: true
+
+    - name: Noter la fin de la charge
+      ansible.builtin.command: date -u +%T
+      register: panne_fin
+      changed_when: false
+
+    - name: Suivre le retour à la normale
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: inactive
+        essais: 30
+
+    - name: Chronologie (UTC)
+      ansible.builtin.debug:
+        msg:
+          - "{{ panne_debut.stdout }} panne : 4 boucles infinies sur {{ noeud_charge }}"
+          - "{{ chrono_alerte }}"
+          - "{{ panne_fin.stdout }} réparation : charge arrêtée"
+          - "{{ heure_etat }} alerte inactive, {{ heure_discord }} message RÉSOLU envoyé"
+
+- name: Panne — worker tyr arrêté
+  hosts: control_plane
+  become: true
+  tags: [never, panne-noeud]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    alerte: AsgardNoeudIndisponible
+    controle_sur_odin: *controle_sur_odin
+    noeud_panne: tyr-wk-02
+  tasks:
+    - name: Relever où tournent Keycloak et Grafana
+      ansible.builtin.command:
+        argv: [kubectl, get, pods, -A, -l, "app.kubernetes.io/name in (keycloak,grafana)",
+               -o, "custom-columns=POD:.metadata.name,NOEUD:.spec.nodeName", --no-headers]
+      register: placement_avant
+      changed_when: false
+
+    # Arrêt du kubelet et de containerd, puis des conteneurs eux-mêmes : les shims de
+    # containerd survivent à son arrêt (KillMode=process). Vu de Kubernetes : nœud mort.
+    - name: Arrêter le kubelet et containerd de tyr
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+      loop: [kubelet, containerd]
+      delegate_to: "{{ noeud_panne }}"
+
+    - name: Tuer les conteneurs de tyr
+      ansible.builtin.command:
+        argv: [pkill, -9, -f, containerd-shim]
+      delegate_to: "{{ noeud_panne }}"
+      register: conteneurs_tues
+      changed_when: conteneurs_tues.rc == 0
+      failed_when: conteneurs_tues.rc > 1
+
+    - name: Noter l'heure de la panne
+      ansible.builtin.command: date -u +%T
+      register: panne_debut
+      changed_when: false
+
+    - name: Suivre l'alerte jusqu'à son envoi
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: active
+        essais: 30
+
+    - name: Retenir l'alerte
+      ansible.builtin.set_fact:
+        chrono_alerte: "{{ heure_etat }} alerte active, {{ heure_discord }} message Discord envoyé"
+
+    # Tolérance de 30 s (Keycloak, Grafana) : recréés sur un autre nœud.
+    - name: Attendre Keycloak et Grafana prêts hors de tyr
+      ansible.builtin.shell:
+        cmd: >-
+          kubectl get pods -A -l 'app.kubernetes.io/name in (keycloak,grafana)'
+          --field-selector spec.nodeName!={{ noeud_panne }}
+          -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
+          && date -u +%T
+      register: placement_apres
+      changed_when: false
+      until: (placement_apres.stdout_lines | select('search', ' True$') | list | length) >= 2
+      retries: 30
+      delay: 10
+
+    - name: Redémarrer containerd et le kubelet de tyr
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+      loop: [containerd, kubelet]
+      delegate_to: "{{ noeud_panne }}"
+
+    - name: Noter l'heure de la réparation
+      ansible.builtin.command: date -u +%T
+      register: panne_fin
+      changed_when: false
+
+    - name: Attendre tyr prêt
+      ansible.builtin.command:
+        argv: [kubectl, wait, --for=condition=Ready, "node/{{ noeud_panne }}", --timeout=300s]
+      changed_when: false
+
+    - name: Suivre le retour à la normale
+      ansible.builtin.include_tasks: tasks/suivre-alerte.yml
+      vars:
+        etat_attendu: inactive
+        essais: 30
+
+    - name: Chronologie (UTC)
+      ansible.builtin.debug:
+        msg:
+          - "{{ panne_debut.stdout }} panne : kubelet et containerd arrêtés sur {{ noeud_panne }}"
+          - "{{ chrono_alerte }}"
+          - "avant : {{ placement_avant.stdout_lines | join(' ; ') }}"
+          - "{{ placement_apres.stdout_lines | last }} recréés ailleurs : {{ placement_apres.stdout_lines[:-1] | join(' ; ') }}"
+          - "{{ panne_fin.stdout }} réparation : {{ noeud_panne }} redémarré"
+          - "{{ heure_etat }} alerte inactive, {{ heure_discord }} message RÉSOLU envoyé"

@@ -290,7 +290,7 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 **Vérification.** Capture : [lot8-cibles-prometheus.txt](../captures/lot8-cibles-prometheus.txt). 28 cibles actives, toutes UP : apiserver, etcd, scheduler, controller-manager, kube-proxy, kubelet et cAdvisor des 3 nœuds, node-exporter, CoreDNS, kube-state-metrics et les composants de la stack. Seule alerte active : `Watchdog`, qui tire en permanence pour prouver que la chaîne d'alerte fonctionne. `22_monitoring.yml` refait ce contrôle à chaque exécution.
 
 **Limites.**
-- Les données de Prometheus sont liées au worker qui porte le volume (local-path).
+- Les données de Prometheus sont liées au worker qui porte le volume (local-path). Aujourd'hui, tous les volumes (Prometheus, Loki, PostgreSQL) sont sur thor, comme Alertmanager. Si thor tombe, la supervision et les données d'Émarge tombent avec lui : l'alerte de nœud ne part pas. Plus haut point de fragilité de l'architecture. Il faudrait un stockage répliqué (Longhorn, par exemple) ou un Alertmanager sur chaque worker.
 - Les métriques d'Émarge et de Keycloak ne sont pas encore collectées. Celles d'Émarge le seront avec la démonstration de mise à l'échelle ; les alertes de D-14 n'en ont pas besoin (cert-manager, lui, est collecté depuis D-14).
 - Grafana garde son dernier rôle Keycloak jusqu'à la connexion suivante : retirer quelqu'un de `k8s-admins` ne lui retire Admin qu'à sa reconnexion.
 
@@ -374,6 +374,38 @@ Prometheus évalue les règles toutes les 30 s. Une condition qui reste vraie pe
 
 **Vérification.** `24_alertes.yml` attend que les 4 règles soient chargées et saines, et que l'expiration des certificats soit connue de Prometheus. Capture : [lot8-alertes-regles.txt](../captures/lot8-alertes-regles.txt). Elle contient les règles telles que Prometheus les a chargées, les valeurs actuelles de chaque expression sans son seuil, et aucune alerte active. Les règles sont aussi visibles dans Grafana, menu Alerting, Alert rules, source Prometheus.
 
+**Déclenchement réel (09/12/2026).** `ansible/25_declencher_alertes.yml` provoque chaque panne, suit l'alerte jusqu'à Discord, répare, puis suit le retour à la normale. Une étiquette par panne, jamais lancée lors d'un passage normal :
+
+| Étiquette | Panne provoquée | Alerte active | Discord | Réparé | RÉSOLU |
+|---|---|---|---|---|---|
+| `panne-repliques` | `emarge-api` réduit à 1 réplique | +1 min 47 | +2 min 06 | +2 min 18 | +7 min 14 |
+| `panne-cpu` | 4 boucles infinies sur les 4 cœurs de tyr | +7 min 01 | +7 min 33 | +7 min 45 | +12 min 29 |
+| `panne-noeud` | kubelet et containerd arrêtés sur tyr, conteneurs tués | +2 min 40 | +3 min 13 | +3 min 20 | +7 min 37 |
+
+- Le délai avant l'alerte = durée de la règle + temps de détection (collecte toutes les 10 à 30 s, évaluation toutes les 30 s ; pour le CPU, moyenne glissante de 5 min qui doit d'abord dépasser 85 %).
+- Discord reçoit le message environ 30 s après (`group_wait`). « RÉSOLU » arrive au regroupement suivant d'Alertmanager, jusqu'à 5 min après la réparation (`group_interval`).
+- Le playbook suit l'alerte dans Prometheus et le compteur d'envois Discord d'Alertmanager. Ses pods de contrôle tournent sur Odin, pour ne pas dépendre du worker arrêté.
+- Les nœuds tombés sont toujours tyr : thor porte les volumes de Prometheus, Loki et PostgreSQL (voir D-11, Limites).
+- `AsgardCertificatExpireBientot` n'est pas déclenchée : il faudrait un certificat qui échoue à se renouveler. Sa valeur actuelle (jours restants) est dans la capture des règles.
+
+Capture : [lot8-alertes-declenchement.txt](../captures/lot8-alertes-declenchement.txt). Messages du salon : [répliques](../captures/lot8-alertes-discord-repliques.png), [CPU](../captures/lot8-alertes-discord-cpu.png), [nœud](../captures/lot8-alertes-discord-noeud.png). Pendant la panne du nœud, `AsgardEmargeRepliquesInsuffisantes` part aussi pour l'API et le web : la réplique de tyr ne peut aller nulle part (D-15).
+
 **Limites.**
 - `AsgardEmargeRepliquesInsuffisantes` repose sur kube-state-metrics : si celui-ci est arrêté, l'alerte se tait. La règle du chart `TargetDown` le signale alors après 10 minutes.
 - Le CPU est une moyenne de tous les cœurs du nœud : un seul cœur saturé ne déclenche rien.
+
+## D-15 — Replanification en 30 s des pods sans état
+
+**Constat.** Quand un nœud tombe, Kubernetes le marque `NotReady` après environ 40 s. Puis il attend encore 5 minutes avant d'évacuer ses pods : c'est la tolérance par défaut aux marques `node.kubernetes.io/not-ready` et `unreachable`. Keycloak et Grafana, à une seule réplique, restaient donc coupés environ 6 minutes.
+
+**Décision.** Tolérance de 30 s pour les pods sans état : Keycloak (`kubernetes/keycloak/keycloak.yaml`), Grafana (valeurs de kube-prometheus-stack), API et web d'Émarge (`kubernetes/emarge/deployments.yaml`).
+
+Les pods avec volume local-path gardent les 5 minutes : Prometheus, Loki, PostgreSQL, Alertmanager. Leur volume est attaché au nœud, ils ne peuvent pas repartir ailleurs. Les évacuer plus tôt ne raccourcit rien.
+
+**Pourquoi 30 s.** Assez long pour ignorer une coupure réseau brève ou un redémarrage de kubelet. Assez court pour que Keycloak et Grafana reviennent en moins de 2 minutes.
+
+**Vérification** (panne `panne-noeud` de D-14). Arrêt de tyr à 16:14:54 UTC, `NotReady` à 16:15:38, Keycloak et Grafana recréés sur thor à 16:16:08, prêts à 16:16:19 (Grafana) et 16:16:43 (Keycloak). Coupure de moins de 2 minutes. Capture : [lot8-alertes-declenchement.txt](../captures/lot8-alertes-declenchement.txt).
+
+**Limites.**
+- Émarge : l'anti-affinité impose une réplique par worker, et Odin n'accepte pas de pods d'application. La réplique du worker tombé ne peut donc aller nulle part. Émarge sert sur l'autre réplique, et `AsgardEmargeRepliquesInsuffisantes` se déclenche, à raison : plus de redondance.
+- Keycloak et Grafana ne sont pas redondants : 1 à 2 minutes de coupure restent.
