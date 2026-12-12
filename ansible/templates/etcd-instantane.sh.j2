@@ -1,0 +1,23 @@
+#!/bin/bash
+# Géré par Ansible (26_sauvegardes.yml). Ne pas modifier sur le nœud.
+# Instantané d'etcd (état complet du cluster : objets, Secrets compris), vérifié par etcdutl.
+# Lancé chaque nuit par etcd-instantane.timer, et par backup.yml avant le rapatriement.
+# Le fichier contient les Secrets du cluster en clair : droits 600, root seulement.
+set -euo pipefail
+umask 077
+dossier="{{ etcd_instantane_dossier }}"
+mkdir -p "${dossier}"
+fichier="${dossier}/etcd-$(date -u +%Y-%m-%dT%H%M%SZ).db"
+
+etcdctl --endpoints=https://127.0.0.1:2379 \
+  --cacert=/etc/kubernetes/pki/etcd/ca.crt \
+  --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt \
+  --key=/etc/kubernetes/pki/etcd/healthcheck-client.key \
+  snapshot save "${fichier}.partiel" > /dev/null
+# Contrôle d'intégrité : empreinte, révision, nombre de clés.
+etcdutl snapshot status "${fichier}.partiel" --write-out=table
+mv "${fichier}.partiel" "${fichier}"
+
+find "${dossier}" -maxdepth 1 -name 'etcd-*.db.partiel' -mmin +60 -delete
+find "${dossier}" -maxdepth 1 -name 'etcd-*.db' -mmin +$(( {{ etcd_instantane_retention_jours }} * 24 * 60 )) -delete
+echo "INSTANTANE ${fichier}"

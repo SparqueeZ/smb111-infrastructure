@@ -17,6 +17,8 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
 | D-12 | Journaux : Loki monolithique sur volume local-path, Alloy en DaemonSet | 09/12/2026 | adoptée |
 | D-13 | Alertes : Alertmanager vers un salon Discord, webhook dans le vault | 09/12/2026 | adoptée |
+| D-16 | Sauvegardes : pg_dump par CronJob, instantané etcd par timer, archive chiffrée rapatriée sur le poste | 12/12/2026 | adoptée |
+| D-17 | Maintenance et vérifications : un nœud à la fois, contrôle de l'état par playbook | 12/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -350,3 +352,51 @@ Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanag
 - Alertmanager est sans volume : un redémarrage perd les silences et l'état des notifications. Une alerte encore active est alors republiée.
 - Les heures des messages sont en UTC.
 - Si Discord ou la sortie HTTPS du lab est indisponible, les notifications échouent (`alertmanager_notifications_failed_total`). Les alertes restent visibles dans Alertmanager et Grafana.
+
+## D-16 — Sauvegardes
+
+**Décision.** Trois niveaux, mis en place par `ansible/26_sauvegardes.yml` et `ansible/backup.yml`. Procédure : [sauvegarde-restauration.md](../procedures/sauvegarde-restauration.md).
+- **Bases PostgreSQL** : CronJob `data/postgres-sauvegarde` à 02:30 (Europe/Paris). `pg_dump -Fc` de `emarge` et `keycloak`, plus les rôles sans mot de passe, sur le volume `data/mimir` (5 Gi). Chaque sauvegarde est contrôlée (`pg_restore --list` doit trouver des tables) et accompagnée de ses empreintes SHA-256. Rétention 7 jours.
+- **etcd** : timer systemd sur Odin à 02:45, `etcdctl snapshot save`, puis `etcdutl snapshot status` pour contrôler le fichier. Binaires etcd v3.7.0 (même version que le pod etcd), téléchargés avec leur empreinte. Rétention 7 jours dans `/var/backups/etcd`.
+- **Hors du cluster** : `backup.yml` réunit les deux dans une archive chiffrée (gpg, AES-256), copiée dans `~/sauvegardes-asgard/` sur le poste de contrôle et vérifiée par déchiffrement. 14 archives gardées.
+
+**Alertes** (`kubernetes/monitoring/alertes-sauvegardes.yaml`) : pas de sauvegarde réussie depuis 26 h, ou dernière exécution en échec. Publiées sur Discord (D-13).
+
+**Restauration** : `restore.yml` restaure une base (`emarge` ou `keycloak`) depuis une archive. Les empreintes sont contrôlées avant toute suppression. L'application est arrêtée pendant la restauration, puis redémarrée même en cas d'échec. La restauration se fait en une seule transaction (tout ou rien).
+
+**Alternatives.**
+
+| Solution | Avis |
+|---|---|
+| Velero | Écartée : sauvegarde des ressources Kubernetes, déjà décrites dans git, et des volumes par un stockage objet que nous n'avons pas |
+| pgBackRest, WAL archiving | Écartée pour ce lot : perte de données ramenée à quelques minutes, mais un dépôt de sauvegarde et un outil de plus. À envisager avec CloudNativePG (D-05) |
+| CronJob avec envoi vers un stockage externe | Écartée : le lab ne fournit pas de stockage objet ; le poste de contrôle est le seul emplacement hors du tier |
+
+**Raisons.** `pg_dump` est l'outil standard de PostgreSQL, il donne des fichiers portables d'une version à l'autre et se vérifie facilement. Le chiffrement par gpg avec une phrase de passe rangée dans le vault ne demande aucune clé de plus à gérer.
+
+**Vérification.** `26_sauvegardes.yml --tags check` le 12/12/2026 : `emarge.dump` de 1,1 Mo, `keycloak.dump` de 0,3 Mo, instantané etcd de 31 Mo (997 clés). `backup.yml` : archive de 32 Mo en 54 s, vérifiée sur le poste. Test de restauration (EXG TEC 02) : voir la procédure ; durée mesurée à reporter ici.
+
+**Limites.**
+- **Perte de données jusqu'à 24 h** (D-05), sauf `backup.yml` lancé juste avant une intervention.
+- Les sauvegardes du cluster sont sur le même worker que PostgreSQL (Thor, local-path) : la perte de Thor les emporte. Seule l'archive rapatriée y survit, et seulement si `backup.yml` a été lancé récemment : **la copie hors cluster n'est pas automatique**, elle dépend du poste de contrôle.
+- Sauvegardes du cluster et instantanés etcd non chiffrés sur disque (voir [rgpd-journalisation.md](rgpd-journalisation.md)). L'instantané etcd contient les Secrets Kubernetes : seul root sur Odin le lit.
+- Sans le mot de passe du vault, les archives sont illisibles.
+
+## D-17 — Maintenance et vérifications
+
+**Décision.** Deux playbooks. Procédure : [maintenance.md](../procedures/maintenance.md).
+- **`verify.yml`** : contrôle de l'état sans rien modifier. Nœuds, pods, certificats (cert-manager et kubeadm), RBAC, ports ouverts et fermés vus depuis le poste, DNS, Émarge, âge des sauvegardes, résidus. Il écrit un rapport Markdown et échoue si un contrôle est KO.
+- **`maintenance.yml`** : mises à jour système (`apt upgrade` en mode `safe`), puis drain, redémarrage si nécessaire et uncordon. **Un nœud à la fois**, workers d'abord, Odin en dernier, avec contrôle de l'état avant chaque nœud. Les paquets Kubernetes restent figés : leur montée suit [upgrade-kubernetes.md](../procedures/upgrade-kubernetes.md).
+
+**Choix de conception.**
+- Deux plays séparés (workers, puis control plane) plutôt qu'un ordre implicite : Odin est le premier de l'inventaire et serait sinon traité en premier.
+- PostgreSQL est exclu du drain (`--pod-selector`) : son volume est lié à Thor, l'évacuer le laisserait en attente sans pouvoir démarrer ailleurs.
+- Pas de `rollout restart` pour rééquilibrer Émarge après un redémarrage : avec l'anti-affinité obligatoire (une réplique par worker) et deux workers, le pod supplémentaire créé par le rollout ne trouverait aucune place, et le rollout resterait bloqué.
+
+**Vérification.** `verify.yml` le 12/12/2026 : 14 contrôles sur 14 OK. Exécution de `maintenance.yml` : à faire, avec mesure de disponibilité par `scripts/sonde-disponibilite.sh` (résultat à reporter ici).
+
+**Limites.**
+- **Redémarrage de Thor = coupure** d'Émarge et de Keycloak pendant 1 à 2 min (PostgreSQL unique, D-05).
+- **Redémarrage d'Odin = API Kubernetes coupée** pendant 1 à 2 min (control plane unique). L'application reste servie.
+- **Le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
+- Le playbook ne planifie rien : il est lancé à la main, en dehors des heures de cours.

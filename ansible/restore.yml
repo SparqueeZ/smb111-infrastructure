@@ -1,0 +1,211 @@
+---
+# Lot 9 — restauration d'une base PostgreSQL depuis une archive de backup.yml (décision D-16).
+# DESTRUCTIF : la base actuelle est supprimée puis recréée depuis l'archive.
+#
+#   ansible-playbook restore.yml -e restauration_confirmee=oui
+#   ansible-playbook restore.yml -e restauration_confirmee=oui -e restauration_base=keycloak
+#   ansible-playbook restore.yml -e restauration_confirmee=oui -e restauration_archive=~/sauvegardes-asgard/asgard-<date>.tar.gpg
+#
+# Sans restauration_archive, l'archive la plus récente de sauvegarde_dossier_local est prise.
+# Déroulé : contrôle de l'archive, arrêt de l'application (réplicas à 0), suppression et
+# recréation de la base, pg_restore, redémarrage avec le nombre de réplicas d'avant,
+# contrôle par Traefik. Durée affichée à la fin.
+- name: Préparer la restauration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    restauration_bases:
+      emarge: {namespace: emarge, deployments: [emarge-api]}
+      keycloak: {namespace: identity, deployments: [keycloak]}
+  tasks:
+    - name: Exiger la confirmation
+      ansible.builtin.assert:
+        that:
+          - restauration_confirmee | default('non') == 'oui'
+          - restauration_base | default('emarge') in restauration_bases
+        fail_msg: >-
+          Supprime puis restaure la base {{ restauration_base | default('emarge') }} : relancer avec
+          -e restauration_confirmee=oui (bases possibles : {{ restauration_bases.keys() | join(', ') }}).
+        quiet: true
+
+    - name: Noter l'heure de début
+      ansible.builtin.set_fact:
+        restauration_debut: "{{ now(utc=true).timestamp() }}"
+        restauration_base: "{{ restauration_base | default('emarge') }}"
+        restauration_cible: "{{ restauration_bases[restauration_base | default('emarge')] }}"
+
+    - name: Chercher l'archive la plus récente
+      ansible.builtin.find:
+        paths: "{{ sauvegarde_dossier_local }}"
+        patterns: "asgard-*.tar.gpg"
+      register: archives
+      when: restauration_archive is not defined
+
+    - name: Retenir l'archive à restaurer
+      ansible.builtin.set_fact:
+        restauration_fichier: >-
+          {{ restauration_archive | expanduser if restauration_archive is defined
+             else (archives.files | sort(attribute='mtime') | last).path }}
+
+    - name: Vérifier que l'archive existe
+      ansible.builtin.stat:
+        path: "{{ restauration_fichier }}"
+      register: archive_stat
+      failed_when: not archive_stat.stat.exists
+
+- name: Restaurer la base
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    restauration: "{{ hostvars['localhost'] }}"
+    restauration_base: "{{ restauration.restauration_base }}"
+    restauration_ns: "{{ restauration.restauration_cible.namespace }}"
+    restauration_travail: /root/restauration
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Afficher ce qui va être restauré
+      ansible.builtin.debug:
+        msg: "Base {{ restauration_base }} depuis {{ restauration.restauration_fichier | basename }}"
+
+    - name: Restaurer
+      block:
+        - name: Créer le répertoire de travail (root seulement)
+          ansible.builtin.file:
+            path: "{{ restauration_travail }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Copier l'archive chiffrée sur Odin
+          ansible.builtin.copy:
+            src: "{{ restauration.restauration_fichier }}"
+            dest: "{{ restauration_travail }}/archive.tar.gpg"
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Déchiffrer l'archive
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3
+              --decrypt {{ restauration_travail }}/archive.tar.gpg
+              3< <(printf '%s' "$SAUVEGARDE_PASSPHRASE")
+              | tar -C {{ restauration_travail }} --strip-components=1 -xf -
+            executable: /bin/bash
+          environment:
+            SAUVEGARDE_PASSPHRASE: "{{ vault_sauvegarde_passphrase }}"
+          changed_when: true
+          no_log: true
+
+        - name: Contrôler les empreintes de la sauvegarde
+          ansible.builtin.command:
+            argv: [sha256sum, --check, --strict, SHA256SUMS]
+            chdir: "{{ restauration_travail }}/postgres"
+          changed_when: false
+
+        - name: Lire le nombre de réplicas actuel
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", get, deployment, "{{ item }}", -o, "jsonpath={.spec.replicas}"]
+          loop: "{{ restauration.restauration_cible.deployments }}"
+          register: replicas_avant
+          changed_when: false
+
+        - name: Arrêter l'application (réplicas à 0)
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", scale, deployment, "{{ item }}", --replicas=0]
+          loop: "{{ restauration.restauration_cible.deployments }}"
+          changed_when: true
+
+        - name: Attendre l'arrêt des pods
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", wait, --for=delete, pod, -l, "app.kubernetes.io/name={{ item }}", --timeout=120s]
+          loop: "{{ restauration.restauration_cible.deployments }}"
+          changed_when: false
+
+        # Socket local du conteneur : connexion postgres sans mot de passe (pg_hba de l'image).
+        # WITH (FORCE) coupe les connexions restantes (Jobs, sessions oubliées).
+        - name: Supprimer et recréer la base {{ restauration_base }}
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - -n
+              - data
+              - exec
+              - postgres-0
+              - -c
+              - postgres
+              - --
+              - psql
+              - -U
+              - postgres
+              - -d
+              - postgres
+              - -v
+              - ON_ERROR_STOP=1
+              - -c
+              - "DROP DATABASE IF EXISTS {{ restauration_base }} WITH (FORCE)"
+              - -c
+              - "CREATE DATABASE {{ restauration_base }} OWNER {{ restauration_base }}"
+              - -c
+              - "REVOKE ALL ON DATABASE {{ restauration_base }} FROM PUBLIC"
+          changed_when: true
+
+        # L'archive est envoyée par l'entrée standard : rien n'est écrit dans le conteneur.
+        - name: Restaurer la base depuis l'archive
+          ansible.builtin.shell:
+            cmd: >-
+              kubectl -n data exec -i postgres-0 -c postgres --
+              pg_restore -U postgres --dbname={{ restauration_base }} --exit-on-error --single-transaction
+              < {{ restauration_travail }}/postgres/{{ restauration_base }}.dump
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Compter les tables restaurées
+          ansible.builtin.command:
+            argv: [kubectl, -n, data, exec, postgres-0, -c, postgres, --, psql, -U, postgres, -d, "{{ restauration_base }}", -tAc,
+                   "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"]
+          register: tables_restaurees
+          changed_when: false
+          failed_when: tables_restaurees.stdout | int == 0
+
+      always:
+        - name: Remettre l'application en route
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", scale, deployment, "{{ item.item }}", "--replicas={{ item.stdout }}"]
+          loop: "{{ replicas_avant.results | default([]) }}"
+          loop_control:
+            label: "{{ item.item }} : {{ item.stdout }} réplica(s)"
+          changed_when: true
+
+        - name: Effacer le répertoire de travail (sauvegarde en clair)
+          ansible.builtin.file:
+            path: "{{ restauration_travail }}"
+            state: absent
+
+    - name: Attendre l'application disponible
+      ansible.builtin.command:
+        argv: [kubectl, -n, "{{ restauration_ns }}", rollout, status, "deployment/{{ item }}", --timeout=300s]
+      loop: "{{ restauration.restauration_cible.deployments }}"
+      changed_when: false
+
+    # Par Traefik, comme un utilisateur : 401 prouve que l'API répond (et lit la base pour /readyz).
+    - name: Contrôler le service par Traefik
+      ansible.builtin.uri:
+        url: "{{ 'https://' ~ emarge_hostname ~ '/api/me' if restauration_base == 'emarge' else k8s_oidc_issuer ~ '/.well-known/openid-configuration' }}"
+        status_code: "{{ 401 if restauration_base == 'emarge' else 200 }}"
+      register: controle_service
+      retries: 12
+      delay: 5
+      until: controle_service.status == (401 if restauration_base == 'emarge' else 200)
+
+    - name: Résumé
+      ansible.builtin.debug:
+        msg:
+          - "Base {{ restauration_base }} restaurée depuis {{ restauration.restauration_fichier | basename }}"
+          - "Tables : {{ tables_restaurees.stdout }}"
+          - "Durée totale : {{ (now(utc=true).timestamp() - restauration.restauration_debut | float) | round(0) | int }} s"

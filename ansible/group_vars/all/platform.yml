@@ -177,3 +177,22 @@ emarge_version: 1.0.2
 emarge_api_image: "ghcr.io/sparqueez/smb111-emarge/api:1.0.2@sha256:a9ad18fda6cd577deb121223bd645a517a127a195289a92fb2d1263d562d7620"
 emarge_web_image: "ghcr.io/sparqueez/smb111-emarge/web:1.0.2@sha256:1d7c458833a09d97b28fc5c7189067acfd9415e2df20799e4cb379b2bcbbd938"
 emarge_hostname: "emarge.{{ asgard_domain }}"
+
+# Lot 9 — sauvegardes (26_sauvegardes.yml, backup.yml, restore.yml, décision D-16).
+# PostgreSQL : CronJob pg_dump quotidien vers le volume Mimir (namespace data), 7 jours gardés.
+sauvegarde_pg_bases: [emarge, keycloak]
+sauvegarde_pg_horaire: "30 2 * * *"
+sauvegarde_pg_retention_jours: 7
+sauvegarde_volume: mimir
+sauvegarde_volume_taille: 5Gi
+# etcd : etcdctl et etcdutl de la même version que le pod etcd de kubeadm (registry.k8s.io/etcd:3.7.0-0).
+# Empreinte : SHA256SUMS de la publication GitHub etcd-io/etcd v3.7.0.
+etcd_outils_version: v3.7.0
+etcd_outils_sha256: b05cb07f5686dab8f9cdab89986b44f0dd24aaf5c627176aff325e21fa56f9f0
+etcd_instantane_dossier: /var/backups/etcd
+etcd_instantane_retention_jours: 7
+# Poste de contrôle : archives chiffrées (GnuPG, AES-256, phrase dans vault_sauvegarde_passphrase).
+sauvegarde_dossier_local: "{{ lookup('ansible.builtin.env', 'HOME') }}/sauvegardes-asgard"
+sauvegarde_archives_locales_gardees: 14
+# Rapports de verify.yml (poste de contrôle, hors du dépôt).
+rapport_dossier_local: "{{ lookup('ansible.builtin.env', 'HOME') }}/rapports-asgard"

@@ -1,0 +1,45 @@
+---
+# Lot 9 — alertes des sauvegardes (décision D-16), appliquées par ansible/26_sauvegardes.yml.
+# Lu tel quel (lookup file) : les {{ }} des annotations appartiennent à Prometheus, pas à Jinja.
+# Routées vers Discord comme les autres alertes warning et critical (alertmanager-config.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: asgard-sauvegardes
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  groups:
+    - name: asgard-sauvegardes
+      interval: 60s
+      rules:
+        # Sauvegarde quotidienne : plus de 26 h sans exécution réussie (une nuit ratée).
+        - alert: AsgardSauvegardePostgresAbsente
+          expr: >-
+            time() - kube_cronjob_status_last_successful_time{namespace="data", cronjob="postgres-sauvegarde"} > 26 * 3600
+          for: 10m
+          labels:
+            severity: warning
+            exigence: EXG-TEC-02
+          annotations:
+            summary: "Aucune sauvegarde PostgreSQL réussie depuis plus de 26 h"
+            description: >-
+              Dernière sauvegarde réussie il y a {{ $value | humanizeDuration }}.
+              Voir kubectl -n data get jobs et docs/procedures/sauvegarde-restauration.md.
+
+        # Dernière exécution non réussie (pg_dump, contrôle de l'archive, volume plein).
+        # Le Job a 15 min au plus (activeDeadlineSeconds) : au-delà de 20 min, c'est un échec.
+        - alert: AsgardSauvegardePostgresEchec
+          expr: >-
+            kube_cronjob_status_last_schedule_time{namespace="data", cronjob="postgres-sauvegarde"}
+            > kube_cronjob_status_last_successful_time{namespace="data", cronjob="postgres-sauvegarde"}
+          for: 20m
+          labels:
+            severity: warning
+            exigence: EXG-TEC-02
+          annotations:
+            summary: "La dernière sauvegarde PostgreSQL planifiée a échoué"
+            description: >-
+              Journal : kubectl -n data get jobs, puis kubectl -n data logs job/<nom>.
+              Les sauvegardes des jours précédents restent sur le volume Mimir.
