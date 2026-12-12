@@ -57,15 +57,17 @@ Les PodDisruptionBudgets (`minAvailable: 1`) empêchent le drain de couper les d
 
 ## Coupures attendues
 
+Mesurées le 12/12/2026 (détail dans D-17) :
+
 | Nœud redémarré | Effet |
 |---|---|
-| Tyr | aucune coupure attendue : Émarge reste servi par Thor |
-| Thor | **PostgreSQL arrêté** pendant le redémarrage (1 à 2 min) : Émarge et Keycloak répondent en erreur. Les pages déjà chargées restent affichées |
-| Odin | **API Kubernetes coupée** (1 à 2 min) : `kubectl` indisponible. L'application continue d'être servie par les workers |
+| Thor | **API d'Émarge en erreur 503 pendant environ 50 s** : PostgreSQL est arrêté. Keycloak est touché aussi. Les pages déjà chargées restent affichées. Quelques requêtes isolées sans réponse en plus |
+| Tyr | quelques requêtes isolées sans réponse pendant environ 25 s |
+| Odin | `kubectl` indisponible 1 à 2 min. L'application reste servie, mais le DNS interne (dnsmasq) est coupé : quelques requêtes échouent si le nom n'est pas déjà en cache sur le poste |
 
-Le répartiteur de charge CloudStack n'a pas de contrôle de santé (voir D-17) : pendant le redémarrage d'un worker, une partie des requêtes peut lui être envoyée et échouer.
+Les requêtes isolées viennent du répartiteur de charge CloudStack, qui n'a pas de contrôle de santé (voir D-17) : il continue d'envoyer une partie des requêtes au worker en cours de redémarrage.
 
-Mesure réelle : lancer la sonde dans un second terminal pendant la maintenance.
+Mesure : lancer la sonde dans un second terminal pendant la maintenance.
 
 ```bash
 ~/smb111-infrastructure/scripts/sonde-disponibilite.sh   # Ctrl+C à la fin : résumé des coupures

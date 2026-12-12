@@ -1,0 +1,53 @@
+Lot 9 — EXG TEC 02 : test de restauration chronométré (répétition)
+12/12/2026, scripts/test-restauration.sh, depuis le poste de contrôle (WSL).
+Sortie du script (lignes vides et détail des tâches Ansible retirés).
+
+[21:44:37] 0. État de départ
+NAME         STATUS   ROLES           AGE   VERSION
+odin-cp-01   Ready    control-plane   31d   v1.37.2
+thor-wk-01   Ready    <none>          31d   v1.37.2
+tyr-wk-02    Ready    <none>          31d   v1.37.2
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+emarge-api   2/2     2            2           4d8h
+emarge-web   2/2     2            2           4d8h
+Émargements en base : 389
+[21:44:38] 1. Création de l'émargement témoin temoin-restauration-20261212T204437Z
+8b170e9e-ae11-4a22-8825-35cdaad0f7f7|nathan|2026-12-18|present|temoin-restauration-20261212T204437Z
+[21:44:38] 2. Sauvegarde complète (backup.yml)
+    - 'Archive chiffrée : /home/romain/sauvegardes-asgard/asgard-2026-12-12T204441Z.tar.gpg'
+    - 'Déchiffrement et empreintes : OK'
+    -   - '  31326240  ./etcd.db'
+        - '       385  ./LISEZMOI.txt'
+        - '   1169055  ./postgres/emarge.dump'
+        - '    304734  ./postgres/keycloak.dump'
+        - '       234  ./postgres/SHA256SUMS'
+        - '       770  ./postgres/roles.sql'
+        - '       153  ./SHA256SUMS'
+localhost                  : ok=9    changed=3    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0
+odin-cp-01                 : ok=18   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+[21:45:41] 3. Incident simulé : suppression de la base emarge
+DROP DATABASE
+La base emarge n'existe plus. Code HTTP de l'API : 401
+[21:45:42] 4. Restauration (restore.yml)
+    - Base emarge restaurée depuis asgard-2026-12-12T204441Z.tar.gpg
+    - 'Tables : 9'
+    - 'Durée totale : 13 s'
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+odin-cp-01                 : ok=17   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+[21:45:55] 5. Vérification de l'émargement témoin
+8b170e9e-ae11-4a22-8825-35cdaad0f7f7|nathan|2026-12-18|present|temoin-restauration-20261212T204437Z
+Émargements en base : 390
+Code HTTP de l'API : 401 (401 attendu : l'API répond)
+emarge-api-7c56c44b8c-nxpsl   1/1     Running     0          4s     10.244.82.125   tyr-wk-02
+emarge-api-7c56c44b8c-qvmrl   1/1     Running     0          4s     10.244.24.222   thor-wk-01
+emarge-web-7c6744fcb5-5n6fs   1/1     Running     0          3d4h   10.244.24.213   thor-wk-01
+emarge-web-7c6744fcb5-c5nx2   1/1     Running     0          3d4h   10.244.82.104   tyr-wk-02
+[21:45:57] Résultat
+Émargement témoin retrouvé : OK
+Durée de la sauvegarde       :   63 s
+Durée de la restauration     :   13 s
+Indisponibilité de la base   :   14 s (de la suppression à la fin de la restauration)
+
+Remarque : à l'étape 3, /api/me répond encore 401 alors que la base n'existe plus. Ce point
+ne lit pas la base : il refuse toute requête sans jeton. Il prouve que l'API tourne, pas que
+sa base est joignable. Le contrôle de l'étape 5 (témoin relu en base) est la vraie preuve.

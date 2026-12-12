@@ -374,7 +374,7 @@ Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanag
 
 **Raisons.** `pg_dump` est l'outil standard de PostgreSQL, il donne des fichiers portables d'une version à l'autre et se vérifie facilement. Le chiffrement par gpg avec une phrase de passe rangée dans le vault ne demande aucune clé de plus à gérer.
 
-**Vérification.** `26_sauvegardes.yml --tags check` le 12/12/2026 : `emarge.dump` de 1,1 Mo, `keycloak.dump` de 0,3 Mo, instantané etcd de 31 Mo (997 clés). `backup.yml` : archive de 32 Mo en 54 s, vérifiée sur le poste. Test de restauration (EXG TEC 02) : voir la procédure ; durée mesurée à reporter ici.
+**Vérification.** `26_sauvegardes.yml --tags check` le 12/12/2026 : `emarge.dump` de 1,1 Mo, `keycloak.dump` de 0,3 Mo, instantané etcd de 31 Mo (997 clés). `backup.yml` : archive de 32 Mo en 54 s, vérifiée sur le poste. Test de restauration (EXG TEC 02), répétition du 12/12/2026 avec `scripts/test-restauration.sh` : émargement témoin créé, sauvegarde (63 s), base `emarge` supprimée, restauration (13 s, 9 tables), témoin retrouvé. **Base indisponible 14 s.** Capture : [lot9-exg-tec-02-restauration.txt](../captures/lot9-exg-tec-02-restauration.txt).
 
 **Limites.**
 - **Perte de données jusqu'à 24 h** (D-05), sauf `backup.yml` lancé juste avant une intervention.
@@ -393,10 +393,21 @@ Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanag
 - PostgreSQL est exclu du drain (`--pod-selector`) : son volume est lié à Thor, l'évacuer le laisserait en attente sans pouvoir démarrer ailleurs.
 - Pas de `rollout restart` pour rééquilibrer Émarge après un redémarrage : avec l'anti-affinité obligatoire (une réplique par worker) et deux workers, le pod supplémentaire créé par le rollout ne trouverait aucune place, et le rollout resterait bloqué.
 
-**Vérification.** `verify.yml` le 12/12/2026 : 14 contrôles sur 14 OK. Exécution de `maintenance.yml` : à faire, avec mesure de disponibilité par `scripts/sonde-disponibilite.sh` (résultat à reporter ici).
+**Vérification.** `verify.yml` le 12/12/2026 : 14 contrôles sur 14 OK, avant comme après la maintenance.
+
+`maintenance.yml` le 12/12/2026, de 21:46 à 21:53 : paquets mis à jour et redémarrage des trois nœuds (noyau 6.8.0-155), sans erreur. La sonde (une requête par seconde sur la page et l'API, depuis le poste) a compté 290 passages, dont 55 en échec :
+
+| Moment | Durée | Ce que voit l'utilisateur | Cause |
+|---|---|---|---|
+| Redémarrage de Thor | 21:47:07 → 21:47:26 | 4 requêtes sans réponse (3 s d'attente), réparties | le répartiteur envoie encore des requêtes à Thor arrêté |
+| Redémarrage de Thor | 21:47:37 → 21:48:28 (**51 s**) | page servie, **API en 503** | PostgreSQL arrêté (Thor) : les pods de l'API ne sont plus prêts |
+| Redémarrage de Tyr | 21:49:25 → 21:49:50 | 4 requêtes sans réponse, réparties | répartiteur sans contrôle de santé |
+| Redémarrage d'Odin | 21:51:51 → 21:52:10 | 4 requêtes sans réponse | très probablement le DNS interne (dnsmasq sur Odin, D-06) : la sonde ne résout plus `emarge.asgard.internal`. Le répartiteur n'envoie rien à Odin |
+
+Soit environ 1 min 30 de service dégradé sur 7 min de maintenance, dont 51 s sans API. Capture : [lot9-exg-fct-05-maintenance.txt](../captures/lot9-exg-fct-05-maintenance.txt).
 
 **Limites.**
 - **Redémarrage de Thor = coupure** d'Émarge et de Keycloak pendant 1 à 2 min (PostgreSQL unique, D-05).
-- **Redémarrage d'Odin = API Kubernetes coupée** pendant 1 à 2 min (control plane unique). L'application reste servie.
+- **Redémarrage d'Odin = API Kubernetes et DNS interne coupés** pendant 1 à 2 min (control plane unique, dnsmasq sur Odin). L'application reste servie, mais un poste qui doit résoudre le nom à ce moment-là échoue.
 - **Le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
 - Le playbook ne planifie rien : il est lancé à la main, en dehors des heures de cours.
