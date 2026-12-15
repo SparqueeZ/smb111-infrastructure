@@ -32,6 +32,12 @@ grafana_hostname: "grafana.{{ asgard_domain }}"
 loki_chart_version: 7.7.0
 alloy_chart_version: 1.16.0
 
+# Lot 8 — mise à l'échelle automatique de l'API Émarge (27_keda.yml, D-18).
+keda_chart_version: 2.21.1
+# Élèves de la démonstration (eleve01 à eleve10, apprenants) : créés par 15_realm.yml,
+# mot de passe commun dans vault_keycloak_eleves_password.
+keycloak_eleves: "{{ query('ansible.builtin.sequence', 'start=1 end=10 format=eleve%02d') }}"
+
 # PostgreSQL (13_postgres.yml, décision D-05).
 postgres_image: docker.io/library/postgres:18.7-trixie
 postgres_storage: 10Gi

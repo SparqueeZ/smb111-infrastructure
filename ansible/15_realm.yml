@@ -275,6 +275,26 @@
       no_log: true
       tags: [users]
 
+    # Démonstration de mise à l'échelle (D-18) : apprenants sans MFA, signent par script.
+    - name: Créer les comptes des élèves de démonstration
+      middleware_automation.keycloak.keycloak_user:
+        realm: "{{ keycloak_realm }}"
+        username: "{{ item }}"
+        first_name: Élève
+        last_name: "{{ item[-2:] }}"
+        email: "{{ item }}@{{ asgard_domain }}"
+        email_verified: true
+        enabled: true
+        credentials:
+          - type: password
+            value: "{{ vault_keycloak_eleves_password }}"
+            temporary: false
+        groups: [{name: emarge-apprenants}]
+        state: present
+      loop: "{{ keycloak_eleves }}"
+      no_log: true
+      tags: [users, eleves]
+
 - name: Administrateurs du realm master
   hosts: control_plane
   gather_facts: false

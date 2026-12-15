@@ -63,8 +63,8 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Émarge : répliques disponibles (attendu : 2)",
-      "description": "Répliques disponibles de chaque Deployment d'Émarge. Le manifeste en demande 2 (kubernetes/emarge/deployments.yaml) : orange à 1, rouge à 0.",
+      "title": "Émarge : répliques disponibles (au moins 2)",
+      "description": "Répliques disponibles de chaque Deployment d'Émarge : 2 pour le web, de 2 à 4 pour l'API selon les signatures (KEDA, D-18). Orange à 1, rouge à 0.",
       "gridPos": {"x": 12, "y": 0, "w": 12, "h": 7},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
@@ -87,11 +87,71 @@
       "options": {"colorMode": "background", "graphMode": "area", "textMode": "value_and_name", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
     },
     {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Émarge : signatures de la dernière minute",
+      "description": "Ce que lit KEDA toutes les 10 s : signatures acceptées sur la dernière minute, tous pods confondus. Pods voulus = signatures ÷ 2, arrondi au-dessus, entre 2 et 4 : plus de 4 signatures donnent 3 pods (orange), plus de 6 en donnent 4 (rouge).",
+      "gridPos": {"x": 0, "y": 7, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "clamp_min(sum(emarge_signatures_total) - (sum(emarge_signatures_total offset 1m) or vector(0)), 0) or vector(0)",
+          "legendFormat": "signatures / min"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "thresholdsStyle": {"mode": "line+area"}},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": null}, {"color": "orange", "value": 4.01}, {"color": "red", "value": 6.01}]},
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "API Émarge : pods voulus par KEDA et pods prêts",
+      "description": "Voulus : décision de l'HPA que nourrit KEDA. Prêts : pods qui reçoivent du trafic. L'écart entre les deux courbes est le temps de démarrage d'un pod. Descente après 2 min sans besoin, un pod par minute.",
+      "gridPos": {"x": 12, "y": 7, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"emarge\", horizontalpodautoscaler=\"keda-hpa-emarge-api\"}",
+          "legendFormat": "voulus"
+        },
+        {
+          "refId": "B",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "kube_deployment_status_replicas_available{namespace=\"emarge\", deployment=\"emarge-api\"}",
+          "legendFormat": "prêts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "min": 0,
+          "max": 4,
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"},
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
       "id": 4,
       "type": "timeseries",
       "title": "Pods prêts par nœud",
       "description": "Pods prêts sur chaque nœud (kube_pod_info donne le nœud du pod).",
-      "gridPos": {"x": 0, "y": 7, "w": 12, "h": 9},
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 9},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
@@ -117,7 +177,7 @@
       "type": "timeseries",
       "title": "Émarge : répliques disponibles",
       "description": "Historique des répliques disponibles : la suppression d'un pod se voit en creux, le temps que le Deployment le remplace.",
-      "gridPos": {"x": 12, "y": 7, "w": 12, "h": 9},
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 9},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
@@ -131,7 +191,7 @@
         "defaults": {
           "decimals": 0,
           "min": 0,
-          "max": 3,
+          "max": 4,
           "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never"},
           "color": {"mode": "palette-classic"}
         },
@@ -144,7 +204,7 @@
       "type": "bargauge",
       "title": "Pods prêts par namespace",
       "description": "Pods prêts de chaque namespace.",
-      "gridPos": {"x": 0, "y": 16, "w": 24, "h": 9},
+      "gridPos": {"x": 0, "y": 25, "w": 24, "h": 9},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {

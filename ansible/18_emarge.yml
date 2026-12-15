@@ -68,6 +68,31 @@
         wait_timeout: 300
       tags: [emarge, migrate]
 
+    # Migration D-18 : l'API passe de l'anti-affinité à une répartition équilibrée. Le module
+    # fusionne le manifeste avec l'objet existant : un champ retiré du fichier resterait en
+    # place. On retire donc l'ancienne anti-affinité une fois, si elle est encore là.
+    - name: Lire le Deployment de l'API
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: emarge-api
+        namespace: emarge
+      register: emarge_api_actuel
+      tags: [emarge]
+
+    - name: Retirer l'ancienne anti-affinité de l'API
+      kubernetes.core.k8s_json_patch:
+        kubeconfig: /etc/kubernetes/admin.conf
+        kind: Deployment
+        name: emarge-api
+        namespace: emarge
+        patch:
+          - op: remove
+            path: /spec/template/spec/affinity
+      when: >-
+        emarge_api_actuel.resources | length == 1 and
+        emarge_api_actuel.resources[0].spec.template.spec.affinity.podAntiAffinity is defined
+      tags: [emarge]
+
     - name: Deployments API et web
       kubernetes.core.k8s:
         state: present
@@ -126,11 +151,12 @@
       loop: [emarge-api, emarge-web]
       tags: [emarge, check]
 
-    # EXG GEN 07 : deux réplicas de chaque composant, en service, sur deux nœuds différents.
+    # EXG GEN 07 : au moins deux réplicas de chaque composant, en service, sur deux nœuds
+    # différents. L'API peut en avoir jusqu'à 4 pendant une montée en charge (KEDA, D-18).
     - name: Contrôler la répartition des réplicas
       ansible.builtin.assert:
         that:
-          - nodes | length == 2
+          - nodes | length >= 2
           - nodes | unique | length == 2
         fail_msg: "{{ item.item }} : {{ nodes }}"
         quiet: true

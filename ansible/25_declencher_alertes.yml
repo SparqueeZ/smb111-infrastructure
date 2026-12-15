@@ -30,9 +30,11 @@
             operator: Exists
             effect: NoSchedule
   tasks:
-    - name: Réduire l'API d'Émarge à une réplique
+    # Le web et non l'API : le nombre de réplicas de l'API est tenu par KEDA (D-18), qui
+    # remettrait 2 réplicas en quelques secondes.
+    - name: Réduire le web d'Émarge à une réplique
       ansible.builtin.shell:
-        cmd: kubectl -n emarge scale deployment emarge-api --replicas=1 >/dev/null && date -u +%T
+        cmd: kubectl -n emarge scale deployment emarge-web --replicas=1 >/dev/null && date -u +%T
       register: panne_debut
       changed_when: true
 
@@ -49,8 +51,8 @@
     - name: Rétablir deux répliques
       ansible.builtin.shell:
         cmd: >-
-          kubectl -n emarge scale deployment emarge-api --replicas=2 >/dev/null &&
-          kubectl -n emarge rollout status deployment emarge-api --timeout=180s >/dev/null && date -u +%T
+          kubectl -n emarge scale deployment emarge-web --replicas=2 >/dev/null &&
+          kubectl -n emarge rollout status deployment emarge-web --timeout=180s >/dev/null && date -u +%T
       register: panne_fin
       changed_when: true
 
@@ -63,7 +65,7 @@
     - name: Chronologie (UTC)
       ansible.builtin.debug:
         msg:
-          - "{{ panne_debut.stdout }} panne : emarge-api réduit à 1 réplique"
+          - "{{ panne_debut.stdout }} panne : emarge-web réduit à 1 réplique"
           - "{{ chrono_alerte }}"
           - "{{ panne_fin.stdout }} réparation : 2 répliques disponibles"
           - "{{ heure_etat }} alerte inactive, {{ heure_discord }} message RÉSOLU envoyé"
