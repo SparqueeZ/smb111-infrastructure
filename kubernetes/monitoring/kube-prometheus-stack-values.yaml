@@ -118,6 +118,17 @@ grafana:
     limits:
       memory: 384Mi
   defaultDashboardsTimezone: Europe/Paris
+  # Nœud perdu : Grafana (une réplique, sans volume) est recréé ailleurs après 30 s au lieu
+  # de 5 min. Prometheus garde le défaut : son volume est attaché au nœud.
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
   # Journaux (23_journaux.yml, D-12) : Loki monolithique du même namespace.
   additionalDataSources:
     - name: Loki

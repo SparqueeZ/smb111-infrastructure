@@ -17,8 +17,11 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-11 | Supervision : kube-prometheus-stack 94.6.0, métriques du control plane sur l'IP interne | 08/12/2026 | adoptée |
 | D-12 | Journaux : Loki monolithique sur volume local-path, Alloy en DaemonSet | 09/12/2026 | adoptée |
 | D-13 | Alertes : Alertmanager vers un salon Discord, webhook dans le vault | 09/12/2026 | adoptée |
+| D-14 | Règles d'alerte EXG FCT 04 : nœud, répliques d'Émarge, CPU, certificats | 09/12/2026 | adoptée |
+| D-15 | Replanification en 30 s des pods sans état | 09/12/2026 | adoptée |
 | D-16 | Sauvegardes : pg_dump par CronJob, instantané etcd par timer, archive chiffrée rapatriée sur le poste | 12/12/2026 | adoptée |
 | D-17 | Maintenance et vérifications : un nœud à la fois, contrôle de l'état par playbook | 12/12/2026 | adoptée |
+| D-18 | Mise à l'échelle automatique de l'API Émarge (KEDA) | 12/12/2026 | adoptée |
 
 ## D-01 — Structure du projet Ansible
 
@@ -291,8 +294,8 @@ Ces ports ne sont pas joignables depuis l'extérieur : l'ACL Heimdall (D-08) ne 
 **Vérification.** Capture : [lot8-cibles-prometheus.txt](../captures/lot8-cibles-prometheus.txt). 28 cibles actives, toutes UP : apiserver, etcd, scheduler, controller-manager, kube-proxy, kubelet et cAdvisor des 3 nœuds, node-exporter, CoreDNS, kube-state-metrics et les composants de la stack. Seule alerte active : `Watchdog`, qui tire en permanence pour prouver que la chaîne d'alerte fonctionne. `22_monitoring.yml` refait ce contrôle à chaque exécution.
 
 **Limites.**
-- Les données de Prometheus sont liées au worker qui porte le volume (local-path).
-- Les métriques d'Émarge (`emarge_*`) et de Keycloak ne sont pas encore collectées : il faut des ServiceMonitor, prévus avec les alertes (EXG FCT 04).
+- Les données de Prometheus sont liées au worker qui porte le volume (local-path). Aujourd'hui, tous les volumes (Prometheus, Loki, PostgreSQL) sont sur thor, comme Alertmanager. Si thor tombe, la supervision et les données d'Émarge tombent avec lui : l'alerte de nœud ne part pas. Plus haut point de fragilité de l'architecture. Il faudrait un stockage répliqué (Longhorn, par exemple) ou un Alertmanager sur chaque worker.
+- Les métriques de Keycloak ne sont pas collectées. Celles de l'API Émarge le sont depuis D-18 (ServiceMonitor `emarge/emarge-api`) ; cert-manager depuis D-14.
 - Grafana garde son dernier rôle Keycloak jusqu'à la connexion suivante : retirer quelqu'un de `k8s-admins` ne lui retire Admin qu'à sa reconnexion.
 
 ## D-12 — Journaux
@@ -353,6 +356,66 @@ Ce fichier est lu tel quel par le playbook. Les modèles de message d'Alertmanag
 - Les heures des messages sont en UTC.
 - Si Discord ou la sortie HTTPS du lab est indisponible, les notifications échouent (`alertmanager_notifications_failed_total`). Les alertes restent visibles dans Alertmanager et Grafana.
 
+## D-14 — Règles d'alerte EXG FCT 04
+
+**Décision.** Quatre règles Prometheus, dans la PrometheusRule `monitoring/asgard-exigences` (`kubernetes/monitoring/alertes.yaml`), appliquées par `ansible/24_alertes.yml`. Les seuils sont ceux du cahier des charges.
+
+| Alerte | Condition | Durée | Sévérité |
+|---|---|---|---|
+| `AsgardNoeudIndisponible` | nœud non prêt, ou kubelet injoignable | 2 min | critical |
+| `AsgardEmargeRepliquesInsuffisantes` | moins de 2 répliques disponibles d'un Deployment d'Émarge | 1 min | critical |
+| `AsgardCpuNoeudEleve` | CPU d'un nœud au-dessus de 85 % | 5 min | warning |
+| `AsgardCertificatExpireBientot` | certificat expirant dans moins de 14 jours | 5 min | warning |
+
+Prometheus évalue les règles toutes les 30 s. Une condition qui reste vraie pendant toute la durée rend l'alerte active. Alertmanager la publie alors sur Discord (D-13), puis publie « RÉSOLU » au retour à la normale.
+
+**Choix.**
+- **Nœud : deux sources.** L'état « Ready » vient de kube-state-metrics. Si kube-state-metrics tournait sur le nœud tombé, cette mesure disparaît jusqu'à ce qu'il redémarre ailleurs, environ 5 minutes. La collecte du kubelet (`up == 0`) prend alors le relais.
+- **Répliques d'Émarge : seuil fixe de 2,** et non « moins que demandé ». Réduire volontairement Émarge à 1 réplique doit aussi alerter : l'application n'a plus de redondance.
+- **Certificats.** cert-manager renouvelle 30 jours avant l'échéance. Un certificat à moins de 14 jours signifie donc que le renouvellement a échoué. Ses métriques sont maintenant collectées (ServiceMonitor `monitoring/cert-manager`, toutes les 60 s).
+- **Règles du chart conservées.** kube-prometheus-stack fournit déjà `KubeNodeNotReady`, `KubeDeploymentReplicasMismatch`, etc., avec des délais de 15 minutes. Elles restent actives : elles couvrent d'autres cas et doublent les nôtres si une panne dure.
+- **Fichier lu tel quel.** Comme pour Alertmanager, les modèles `{{ $labels.node }}` des annotations appartiennent à Prometheus.
+
+**Vérification.** `24_alertes.yml` attend que les 4 règles soient chargées et saines, et que l'expiration des certificats soit connue de Prometheus. Capture : [lot8-alertes-regles.txt](../captures/lot8-alertes-regles.txt). Elle contient les règles telles que Prometheus les a chargées, les valeurs actuelles de chaque expression sans son seuil, et aucune alerte active. Les règles sont aussi visibles dans Grafana, menu Alerting, Alert rules, source Prometheus.
+
+**Déclenchement réel (09/12/2026).** `ansible/25_declencher_alertes.yml` provoque chaque panne, suit l'alerte jusqu'à Discord, répare, puis suit le retour à la normale. Une étiquette par panne, jamais lancée lors d'un passage normal :
+
+| Étiquette | Panne provoquée | Alerte active | Discord | Réparé | RÉSOLU |
+|---|---|---|---|---|---|
+| `panne-repliques` | `emarge-api` réduit à 1 réplique (aujourd'hui `emarge-web`, voir plus bas) | +1 min 47 | +2 min 06 | +2 min 18 | +7 min 14 |
+| `panne-cpu` | 4 boucles infinies sur les 4 cœurs de tyr | +7 min 01 | +7 min 33 | +7 min 45 | +12 min 29 |
+| `panne-noeud` | kubelet et containerd arrêtés sur tyr, conteneurs tués | +2 min 40 | +3 min 13 | +3 min 20 | +7 min 37 |
+
+- Le délai avant l'alerte = durée de la règle + temps de détection (collecte toutes les 10 à 30 s, évaluation toutes les 30 s ; pour le CPU, moyenne glissante de 5 min qui doit d'abord dépasser 85 %).
+- Discord reçoit le message environ 30 s après (`group_wait`). « RÉSOLU » arrive au regroupement suivant d'Alertmanager, jusqu'à 5 min après la réparation (`group_interval`).
+- Le playbook suit l'alerte dans Prometheus et le compteur d'envois Discord d'Alertmanager. Ses pods de contrôle tournent sur Odin, pour ne pas dépendre du worker arrêté.
+- Les nœuds tombés sont toujours tyr : thor porte les volumes de Prometheus, Loki et PostgreSQL (voir D-11, Limites).
+- `AsgardCertificatExpireBientot` n'est pas déclenchée : il faudrait un certificat qui échoue à se renouveler. Sa valeur actuelle (jours restants) est dans la capture des règles.
+- Depuis D-18, `panne-repliques` réduit le **web** et non l'API : KEDA tient le nombre de pods de l'API et remettrait 2 pods en quelques secondes. Le tableau ci-dessus date d'avant ce changement.
+
+Capture : [lot8-alertes-declenchement.txt](../captures/lot8-alertes-declenchement.txt). Messages du salon : [répliques](../captures/lot8-alertes-discord-repliques.png), [CPU](../captures/lot8-alertes-discord-cpu.png), [nœud](../captures/lot8-alertes-discord-noeud.png). Pendant la panne du nœud, `AsgardEmargeRepliquesInsuffisantes` part aussi pour l'API et le web : la réplique de tyr ne peut aller nulle part (D-15).
+
+**Limites.**
+- `AsgardEmargeRepliquesInsuffisantes` repose sur kube-state-metrics : si celui-ci est arrêté, l'alerte se tait. La règle du chart `TargetDown` le signale alors après 10 minutes.
+- Le CPU est une moyenne de tous les cœurs du nœud : un seul cœur saturé ne déclenche rien.
+
+## D-15 — Replanification en 30 s des pods sans état
+
+**Constat.** Quand un nœud tombe, Kubernetes le marque `NotReady` après environ 40 s. Puis il attend encore 5 minutes avant d'évacuer ses pods : c'est la tolérance par défaut aux marques `node.kubernetes.io/not-ready` et `unreachable`. Keycloak et Grafana, à une seule réplique, restaient donc coupés environ 6 minutes.
+
+**Décision.** Tolérance de 30 s pour les pods sans état : Keycloak (`kubernetes/keycloak/keycloak.yaml`), Grafana (valeurs de kube-prometheus-stack), API et web d'Émarge (`kubernetes/emarge/deployments.yaml`).
+
+Les pods avec volume local-path gardent les 5 minutes : Prometheus, Loki, PostgreSQL, Alertmanager. Leur volume est attaché au nœud, ils ne peuvent pas repartir ailleurs. Les évacuer plus tôt ne raccourcit rien.
+
+**Pourquoi 30 s.** Assez long pour ignorer une coupure réseau brève ou un redémarrage de kubelet. Assez court pour que Keycloak et Grafana reviennent en moins de 2 minutes.
+
+**Vérification** (panne `panne-noeud` de D-14). Arrêt de tyr à 16:14:54 UTC, `NotReady` à 16:15:38, Keycloak et Grafana recréés sur thor à 16:16:08, prêts à 16:16:19 (Grafana) et 16:16:43 (Keycloak). Coupure de moins de 2 minutes. Capture : [lot8-alertes-declenchement.txt](../captures/lot8-alertes-declenchement.txt).
+
+**Limites.**
+- Web d'Émarge : l'anti-affinité impose une réplique par worker, et Odin n'accepte pas de pods d'application. La réplique du worker tombé ne peut donc aller nulle part. Le web sert sur l'autre réplique, et `AsgardEmargeRepliquesInsuffisantes` se déclenche, à raison : plus de redondance.
+- API d'Émarge : depuis D-18, une répartition équilibrée remplace l'anti-affinité. Un worker tombé ne compte plus, donc la réplique perdue doit repartir sur l'autre worker après 30 s : l'API garde 2 pods. Ce cas n'a pas été rejoué depuis. Au retour du worker, les 2 pods restent sur le même nœud jusqu'au déploiement suivant : Kubernetes ne rééquilibre pas seul.
+- Keycloak et Grafana ne sont pas redondants : 1 à 2 minutes de coupure restent.
+
 ## D-16 — Sauvegardes
 
 **Décision.** Trois niveaux, mis en place par `ansible/26_sauvegardes.yml` et `ansible/backup.yml`. Procédure : [sauvegarde-restauration.md](../procedures/sauvegarde-restauration.md).
@@ -411,3 +474,56 @@ Soit environ 1 min 30 de service dégradé sur 7 min de maintenance, dont 51 s s
 - **Redémarrage d'Odin = API Kubernetes et DNS interne coupés** pendant 1 à 2 min (control plane unique, dnsmasq sur Odin). L'application reste servie, mais un poste qui doit résoudre le nom à ce moment-là échoue.
 - **Le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
 - Le playbook ne planifie rien : il est lancé à la main, en dehors des heures de cours.
+
+## D-18 — Mise à l'échelle automatique de l'API Émarge (KEDA)
+
+*Numéros D-16 et D-17 : lot 9 (sauvegardes).*
+
+**But.** Montrer en soutenance une montée en charge horizontale réelle : des élèves signent, l'API d'Émarge passe de 2 à 3 pods, puis revient à 2.
+
+**Décision.** **KEDA**, chart 2.21.1, namespace `keda`, déployé par `ansible/27_keda.yml`. KEDA lit une requête Prometheus et pilote un HPA (`keda-hpa-emarge-api`) qu'il crée lui-même.
+- Mesure : `emarge_signatures_total`, compteur des signatures acceptées, publié par l'API sur son port 8081. Prometheus le lit toutes les 10 s (ServiceMonitor `emarge/emarge-api`, Service `emarge-api-metriques`).
+- Règle (`kubernetes/keda/emarge-api-scaledobject.yaml`) : pods voulus = signatures de la dernière minute ÷ 2, arrondi au-dessus, entre 2 et 4. 4 signatures ou moins donnent 2 pods, 5 ou 6 en donnent 3, 7 ou plus en donnent 4. KEDA interroge Prometheus toutes les 10 s.
+- Montée immédiate. Descente après 2 min sans besoin, un pod par minute : un pod n'est pas retiré entre deux vagues de signatures.
+- Réseau : NetworkPolicy `monitoring/keda-vers-prometheus`, seul flux ouvert de l'opérateur KEDA vers Prometheus, port 9090. Prometheus atteint déjà l'API (`depuis-monitoring`, lot 7).
+
+**Pourquoi les signatures et pas le CPU.** 5 signatures ne font pas bouger le CPU de l'API (quelques millisecondes chacune). Une règle sur le CPU ne se déclencherait jamais pendant la démonstration. Le nombre de signatures par minute est en plus la mesure qui parle au métier : un début de cours.
+
+**Seuil abaissé pour la démonstration.** 2 signatures par minute et par pod, c'est très bas : un pod en supporte des centaines. En production, le seuil viendrait d'un test de charge (signatures par minute qu'un pod tient avec une latence correcte).
+
+**Pourquoi pas `increase()`.** Le compteur d'un pod n'apparaît qu'à sa première signature. `increase()` ignore cette première valeur : 5 signatures sur des pods neufs donneraient 0. La requête compare donc le total à celui d'il y a 1 minute : `sum(x) - sum(x offset 1m)`. Un pod retiré ou redémarré fait baisser le total : la valeur est alors ramenée à 0 (`clamp_min`), sans effet puisque le minimum reste 2 pods.
+
+**Changements sur Émarge.**
+- `replicas` retiré du Deployment de l'API. Sinon, chaque passage de `18_emarge.yml` remettrait 2 pods contre l'avis de KEDA.
+- L'anti-affinité obligatoire (un pod par worker) interdisait un 3e pod avec 2 workers. Elle est remplacée par une **répartition équilibrée** (`topologySpreadConstraints`, écart d'au plus 1 pod) : 1 + 1, puis 2 + 1, puis 2 + 2. `nodeTaintsPolicy: Honor` : Odin et un worker tombé ne comptent pas, sinon leurs 0 pods bloqueraient tout 3e pod. Le web garde l'anti-affinité et 2 réplicas fixes.
+- `18_emarge.yml` retire une fois l'ancienne anti-affinité : le module fusionne le manifeste avec l'objet existant, et un champ retiré du fichier resterait en place.
+- `25_declencher_alertes.yml --tags panne-repliques` réduit maintenant le web : KEDA remettrait l'API à 2 pods en quelques secondes.
+
+**Démonstration.** `ansible-playbook 27_keda.yml --tags demo-signatures` (option `-e eleves=8` pour 4 pods) lance `scripts/simuler-signatures.py` sur Odin. Le script rejoue le parcours réel par l'API publique (Traefik, Keycloak) :
+1. `demo-admin`, gestionnaire avec code TOTP du vault, crée au besoin le groupe « Démo soutenance », y inscrit les élèves et planifie une séance de 5 minutes qui commence maintenant (salle DEMO) ;
+2. `demo-formateur` ouvre l'émargement et affiche le QR code ;
+3. les élèves `eleve01` à `eleve10` (apprenants sans MFA, créés par `15_realm.yml`, mot de passe commun `vault_keycloak_eleves_password`) scannent puis signent tous en même temps.
+
+Le playbook attend ensuite les pods prêts, puis le retour à 2, et affiche la chronologie. Deux démonstrations doivent être espacées de 5 minutes : une séance du même groupe occupe le créneau.
+
+En soutenance, ouvrir Grafana, tableau « Asgard — Pods en direct » :
+- « Émarge : signatures de la dernière minute » : la valeur que lit KEDA ;
+- « API Émarge : pods voulus par KEDA et pods prêts » : l'écart entre les deux courbes, c'est le démarrage d'un pod.
+
+Pourquoi un script et pas de vrais téléphones : un téléphone ne résout pas `asgard.internal` (DNS interne, D-06) et ne fait pas confiance à la racine Asgard.
+
+**Vérification (12/12/2026, UTC).**
+
+| Essai | Élèves | Signatures | Pods prêts | Retour à 2 pods |
+|---|---|---|---|---|
+| 1 | 5 | 21:37:15, 5 acceptées | 3 à 21:37:50 (+35 s) | 21:40:14 (+3 min) |
+| 2 | 5 | 21:43:10, 5 acceptées | 3 à 21:43:28 (+18 s) | 21:46:14 (+3 min) |
+| 3 | 8 | 21:52:08, 8 acceptées | 4 à 21:52:26 (+18 s) | 21:56:10 (+4 min) |
+
+Aucun refus. Le 3e pod s'est placé sur tyr (2 + 1), les 3e et 4e sur tyr et thor (2 + 2) : la répartition équilibrée fonctionne. Délai de montée : 18 à 35 s, soit la collecte (10 s), la lecture par KEDA (10 s) et le démarrage du pod. Capture : [lot8-keda.txt](../captures/lot8-keda.txt).
+
+**Limites.**
+- La compatibilité de KEDA 2.21 avec Kubernetes 1.37 n'a pas été vérifiée dans sa documentation ; le chart accepte toute version ≥ 1.23. Les API utilisées (HPA `autoscaling/v2`, API de métriques externes) sont stables, et le fonctionnement est vérifié ci-dessus.
+- Le maximum de 4 pods est un choix pour la démonstration (2 par worker), pas le résultat d'un test de charge.
+- Prometheus indisponible : après 3 échecs, KEDA garde 2 pods (`fallback`). L'API reste servie, mais sans mise à l'échelle.
+- Les séances « Démo soutenance » restent dans la base d'Émarge. Elles sont effacées par `20_emarge_demo.yml`.

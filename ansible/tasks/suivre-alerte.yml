@@ -1,0 +1,61 @@
+---
+# Attend qu'une alerte atteigne un état dans Prometheus, puis la notification Discord qui
+# suit (compteur d'envois d'Alertmanager relevé à ce moment-là : un message d'une autre
+# alerte, parti plus tôt, n'est pas compté).
+# Entrées :
+#   alerte        nom de l'alerte (AsgardNoeudIndisponible...)
+#   etat_attendu  active | inactive
+#   essais        nombre d'essais de 10 s (défaut 60)
+# Sorties : heure_etat, heure_discord (UTC).
+# Requêtes depuis un pod busybox du namespace monitoring, comme 22_monitoring.yml, placé sur
+# le control plane : la panne de nœud vise un worker, le pod de contrôle ne doit pas y être.
+- name: "Attendre l'état voulu (active ou inactive) de {{ alerte }}"
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      kubectl -n monitoring delete pod controle-panne --ignore-not-found --wait >/dev/null &&
+      kubectl -n monitoring run controle-panne --restart=Never --image={{ local_path_helper_image }}
+      --overrides='{{ controle_sur_odin | to_json }}'
+      -- wget -qO- 'http://kps-prometheus:9090/api/v1/query?query={{ ('count(ALERTS{alertname="' ~ alerte ~ '",alertstate="firing"})') | urlencode }}'
+      >/dev/null &&
+      kubectl -n monitoring wait pod/controle-panne --timeout=120s
+      --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+      kubectl -n monitoring logs controle-panne && echo && date -u +%T
+    executable: /bin/bash
+  register: suivi_etat
+  changed_when: false
+  until: >-
+    suivi_etat.rc == 0 and
+    (((suivi_etat.stdout_lines | first | from_json).data.result | length) > 0) == (etat_attendu == 'active')
+  retries: "{{ essais | default(60) }}"
+  delay: 10
+
+- name: Relever le compteur Discord
+  ansible.builtin.include_tasks: compter-discord.yml
+
+# Premier envoi : group_wait de 30 s. Envoi suivant d'un même groupe (RÉSOLU) : au
+# group_interval, jusqu'à 5 min.
+- name: "Attendre la notification Discord de {{ alerte }}"
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      kubectl -n monitoring delete pod controle-panne --ignore-not-found --wait >/dev/null &&
+      kubectl -n monitoring run controle-panne --restart=Never --image={{ local_path_helper_image }}
+      --overrides='{{ controle_sur_odin | to_json }}'
+      -- wget -qO- http://kps-alertmanager:9093/metrics >/dev/null &&
+      kubectl -n monitoring wait pod/controle-panne --timeout=120s
+      --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+      kubectl -n monitoring logs controle-panne
+      | grep '^alertmanager_notifications_total{integration="discord"}' | awk '{print $2}' &&
+      date -u +%T
+    executable: /bin/bash
+  register: suivi_discord
+  changed_when: false
+  until: suivi_discord.rc == 0 and (suivi_discord.stdout_lines | first | float) > (envois_discord | float)
+  retries: 42
+  delay: 10
+
+- name: Retenir les heures
+  ansible.builtin.set_fact:
+    heure_etat: "{{ suivi_etat.stdout_lines | last }}"
+    heure_discord: "{{ suivi_discord.stdout_lines | last }}"

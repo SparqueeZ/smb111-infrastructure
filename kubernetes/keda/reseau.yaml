@@ -1,0 +1,27 @@
+---
+# KEDA interroge Prometheus (D-18). Le namespace monitoring refuse tout flux entrant venu
+# d'ailleurs (kubernetes/networking/network-policies.yaml) : on ouvre le seul flux de
+# l'opérateur KEDA vers Prometheus, port 9090. Appliqué par ansible/27_keda.yml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keda-vers-prometheus
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: keda
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keda-operator
+      ports:
+        - port: 9090
+          protocol: TCP

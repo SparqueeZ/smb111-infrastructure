@@ -1,0 +1,28 @@
+---
+# KEDA (chart kedacore/keda, version keda_chart_version), namespace keda, release keda.
+# Appliqué par ansible/27_keda.yml. Décision D-18.
+#
+# Trois pods : l'opérateur (lit Prometheus et pilote l'HPA de chaque ScaledObject), le
+# serveur de métriques externes (l'HPA lui demande la valeur) et le webhook d'admission
+# (refuse un ScaledObject mal écrit). Les valeurs du chart sont gardées, sauf les
+# ressources : les défauts réservent 1 CPU et 1 Go par pod, trop pour des workers de 4 CPU.
+
+resources:
+  operator:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  metricServer:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  webhooks:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

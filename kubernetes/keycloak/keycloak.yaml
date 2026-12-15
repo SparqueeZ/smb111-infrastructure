@@ -37,6 +37,17 @@ spec:
         app.kubernetes.io/name: keycloak
     spec:
       automountServiceAccountToken: false
+      # Nœud perdu : recréé ailleurs après 30 s au lieu de 5 min (défaut de Kubernetes).
+      # Application sans données locales : rien n'empêche de la déplacer (lot 8).
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

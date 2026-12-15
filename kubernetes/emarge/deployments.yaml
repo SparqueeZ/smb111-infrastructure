@@ -1,9 +1,13 @@
 ---
 # Deployments d'Émarge (18_emarge.yml), après le Job de migration.
 #
-# Deux réplicas par composant, un sur Thor et un sur Tyr (EXG GEN 07) : anti-affinité
-# obligatoire sur le nom du nœud. Avec deux workers seulement, une mise à jour ne peut pas
-# ajouter un pod en plus : maxSurge 0, un pod remplacé à la fois (l'autre continue de servir).
+# Deux réplicas par composant, un sur Thor et un sur Tyr (EXG GEN 07). Avec deux workers
+# seulement, une mise à jour ne peut pas ajouter un pod en plus : maxSurge 0, un pod
+# remplacé à la fois (l'autre continue de servir).
+# - web : anti-affinité obligatoire sur le nom du nœud, deux réplicas fixes.
+# - API : nombre de réplicas tenu par KEDA (kubernetes/keda/emarge-api-scaledobject.yaml,
+#   2 à 4 selon les signatures). Pas de « replicas » ici : Ansible remettrait 2 à chaque
+#   passage. Répartition équilibrée au lieu de l'anti-affinité, qui interdirait un 3e pod.
 #
 # Conteneurs durcis (brief §4) : uid numérique, système de fichiers en lecture seule,
 # aucune capacité, pas d'élévation, seccomp par défaut, pas de jeton de compte de service.
@@ -17,7 +21,6 @@ metadata:
     app.kubernetes.io/part-of: emarge
     app.kubernetes.io/version: "{{ emarge_version }}"
 spec:
-  replicas: 2
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate
@@ -36,13 +39,28 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      affinity:
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  app.kubernetes.io/name: emarge-api
+      # Nœud perdu : recréé ailleurs après 30 s au lieu de 5 min (défaut de Kubernetes).
+      # Application sans données locales : rien n'empêche de la déplacer (lot 8).
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      # Au plus un pod d'écart entre workers : 1 + 1, puis 2 + 1, puis 2 + 2. Honor : un nœud
+      # avec taint (Odin, ou un worker tombé) ne compte pas, sinon ses 0 pods bloqueraient
+      # tout 3e pod.
+      topologySpreadConstraints:
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: 1
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: emarge-api
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -149,6 +167,17 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # Nœud perdu : recréé ailleurs après 30 s au lieu de 5 min (défaut de Kubernetes).
+      # Application sans données locales : rien n'empêche de la déplacer (lot 8).
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

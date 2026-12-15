@@ -1,0 +1,21 @@
+---
+# Relève le compteur d'envois Discord d'Alertmanager dans `envois_discord`.
+- name: Lire le compteur d'envois Discord
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      kubectl -n monitoring delete pod controle-panne --ignore-not-found --wait >/dev/null &&
+      kubectl -n monitoring run controle-panne --restart=Never --image={{ local_path_helper_image }}
+      --overrides='{{ controle_sur_odin | to_json }}'
+      -- wget -qO- http://kps-alertmanager:9093/metrics >/dev/null &&
+      kubectl -n monitoring wait pod/controle-panne --timeout=120s
+      --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+      kubectl -n monitoring logs controle-panne
+      | grep '^alertmanager_notifications_total{integration="discord"}' | awk '{print $2}'
+    executable: /bin/bash
+  register: compteur_discord
+  changed_when: false
+
+- name: Retenir le compteur
+  ansible.builtin.set_fact:
+    envois_discord: "{{ compteur_discord.stdout | trim | float }}"
