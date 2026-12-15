@@ -1,0 +1,187 @@
+---
+# Lot 8 — mise à l'échelle automatique de l'API Émarge avec KEDA (D-18).
+#   ansible-playbook 27_keda.yml                          KEDA, collecte, ScaledObject, contrôles
+#   ansible-playbook 27_keda.yml --tags demo-signatures   démonstration : 5 élèves signent,
+#                                                         l'API passe de 2 à 3 pods puis revient
+#   ... --tags demo-signatures -e eleves=8                8 élèves : 4 pods
+# Prérequis :
+#   - 18_emarge.yml : API sans « replicas » fixe, répartition équilibrée (D-18) ;
+#   - 22_monitoring.yml : Prometheus et CRD ServiceMonitor ;
+#   - 15_realm.yml : comptes eleve01 à eleve10 (démonstration seulement) ;
+#   - 20_emarge_demo.yml : au moins une formation avec un module (démonstration seulement).
+# Valeurs : kubernetes/keda/keda-values.yaml ; objets : kubernetes/keda/*.yaml (lus tels quels).
+
+- name: KEDA
+  hosts: control_plane
+  become: true
+  tags: [keda]
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    keda_manifests: "{{ playbook_dir }}/../kubernetes/keda"
+  module_defaults:
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Déployer KEDA
+      kubernetes.core.helm:
+        name: keda
+        chart_ref: keda
+        chart_repo_url: https://kedacore.github.io/charts
+        chart_version: "{{ keda_chart_version }}"
+        release_namespace: keda
+        create_namespace: true
+        values: "{{ lookup('ansible.builtin.file', keda_manifests ~ '/keda-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 10m
+
+    - name: Ouvrir le flux de KEDA vers Prometheus
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', keda_manifests ~ '/reseau.yaml') | from_yaml_all | list }}"
+
+    - name: Collecte des métriques de l'API et ScaledObject
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', keda_manifests ~ '/emarge-api-scaledobject.yaml') | from_yaml_all | list }}"
+
+    - name: Attendre que KEDA accepte le ScaledObject
+      kubernetes.core.k8s_info:
+        api_version: keda.sh/v1alpha1
+        kind: ScaledObject
+        name: emarge-api
+        namespace: emarge
+        wait: true
+        wait_condition:
+          type: Ready
+          status: "True"
+        wait_timeout: 180
+
+- name: Contrôler la mise à l'échelle
+  hosts: control_plane
+  become: true
+  tags: [keda, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    # Même méthode que 23_journaux.yml : requête depuis un pod busybox du namespace monitoring.
+    controle_pod: controle-keda
+    requete_cibles: 'count(up{namespace="emarge",service="emarge-api-metriques"} == 1)'
+  tasks:
+    - name: Attendre que Prometheus collecte chaque pod de l'API
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
+          kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ local_path_helper_image }}
+          -- wget -qO- 'http://kps-prometheus:9090/api/v1/query?query={{ requete_cibles | urlencode }}' >/dev/null &&
+          kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
+          --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
+          kubectl -n monitoring logs {{ controle_pod }}
+        executable: /bin/bash
+      register: keda_cibles
+      changed_when: false
+      until: >-
+        keda_cibles.rc == 0 and
+        ((keda_cibles.stdout | from_json).data.result | map(attribute='value') | map('last') | map('int') | first | default(0)) >= 2
+      retries: 12
+      delay: 10
+
+    - name: Supprimer le pod de contrôle
+      ansible.builtin.command:
+        argv: [kubectl, -n, monitoring, delete, pod, "{{ controle_pod }}", --ignore-not-found]
+      changed_when: false
+
+    # KEDA crée un HPA qu'il nourrit ; currentMetrics prouve que la valeur lui parvient.
+    - name: Lire l'HPA créé par KEDA
+      kubernetes.core.k8s_info:
+        kubeconfig: /etc/kubernetes/admin.conf
+        api_version: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        name: keda-hpa-emarge-api
+        namespace: emarge
+      register: keda_hpa
+      until: >-
+        keda_hpa.resources | length == 1 and
+        keda_hpa.resources[0].status.currentMetrics | default([]) | length > 0
+      retries: 12
+      delay: 10
+
+    - name: Contrôler l'HPA
+      ansible.builtin.assert:
+        that:
+          - hpa.spec.minReplicas == 2
+          - hpa.spec.maxReplicas == 4
+          - hpa.status.desiredReplicas >= 2
+        quiet: true
+      vars:
+        hpa: "{{ keda_hpa.resources[0] }}"
+
+    - name: État de la mise à l'échelle
+      ansible.builtin.debug:
+        msg:
+          - "Pods de l'API collectés par Prometheus : {{ (keda_cibles.stdout | from_json).data.result[0].value[1] }}"
+          - >-
+            HPA {{ hpa.metadata.name }} : {{ hpa.spec.minReplicas }} à {{ hpa.spec.maxReplicas }} pods,
+            {{ hpa.status.currentReplicas }} en service, {{ hpa.status.desiredReplicas }} voulus
+          - "Signatures de la dernière minute vues par KEDA : {{ hpa.status.currentMetrics[0].external.current.averageValue | default('?') }} par pod"
+      vars:
+        hpa: "{{ keda_hpa.resources[0] }}"
+
+- name: Démonstration — des élèves signent en même temps
+  hosts: control_plane
+  become: true
+  tags: [never, demo-signatures]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  vars:
+    eleves: 5
+    # Pods attendus : signatures ÷ 2 arrondi au-dessus, entre 2 et 4 (ScaledObject).
+    pods_attendus: "{{ [[((eleves | int) / 2) | round(0, 'ceil') | int, 2] | max, 4] | min }}"
+  tasks:
+    - name: Faire signer les élèves, nombre {{ eleves }}
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../scripts/simuler-signatures.py --eleves {{ eleves }} --emarge https://{{ emarge_hostname }}"
+        executable: python3
+      environment:
+        KC_ADMIN_PASSWORD: "{{ vault_keycloak_demo_passwords['demo-admin'] }}"
+        KC_ADMIN_TOTP_SECRET: "{{ vault_keycloak_demo_totp_secrets['demo-admin'] }}"
+        KC_FORMATEUR_PASSWORD: "{{ vault_keycloak_demo_passwords['demo-formateur'] }}"
+        KC_ELEVES_PASSWORD: "{{ vault_keycloak_eleves_password }}"
+      register: demo_signatures
+      changed_when: true
+
+    - name: Résultat des signatures
+      ansible.builtin.debug:
+        msg: "{{ demo_signatures.stdout | from_json }}"
+
+    - name: Attendre les pods prêts, nombre {{ pods_attendus }}
+      ansible.builtin.shell:
+        cmd: kubectl -n emarge get deployment emarge-api -o jsonpath='{.status.readyReplicas}' && echo " $(date -u +%T)"
+      register: demo_montee
+      changed_when: false
+      until: (demo_montee.stdout.split()[0] | int) >= pods_attendus | int
+      retries: 36
+      delay: 5
+      when: pods_attendus | int > 2
+
+    - name: Attendre le retour à 2 pods (environ 3 à 5 min)
+      ansible.builtin.shell:
+        cmd: kubectl -n emarge get deployment emarge-api -o jsonpath='{.status.readyReplicas}' && echo " $(date -u +%T)"
+      register: demo_retour
+      changed_when: false
+      until: (demo_retour.stdout.split()[0] | int) == 2
+      retries: 90
+      delay: 5
+
+    - name: Chronologie (UTC)
+      ansible.builtin.debug:
+        msg:
+          - "{{ (demo_signatures.stdout | from_json).heure_utc }} {{ (demo_signatures.stdout | from_json).signatures }} signatures"
+          - "{{ (demo_montee.stdout | default('2 -')).split()[1] }} {{ (demo_montee.stdout | default('2 -')).split()[0] }} pods prêts"
+          - "{{ demo_retour.stdout.split()[1] }} retour à 2 pods"

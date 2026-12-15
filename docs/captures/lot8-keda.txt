@@ -1,0 +1,73 @@
+# Lot 8 — Mise à l'échelle automatique de l'API Émarge avec KEDA (D-18) — capture du 2026-12-12T22:56:42+01:00
+# Pods voulus = signatures de la dernière minute ÷ 2, arrondi au-dessus, entre 2 et 4. Heures en UTC.
+
+## 1. Installation et contrôles — ansible-playbook 27_keda.yml
+  Pods de l'API collectés par Prometheus : 2
+  HPA keda-hpa-emarge-api : 2 à 4 pods, 2 en service, 2 voulus
+  Signatures de la dernière minute vues par KEDA : 0 par pod
+odin-cp-01                 : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+$ kubectl -n keda get pods
+NAME                                               READY   STATUS    RESTARTS      AGE
+keda-admission-webhooks-5b577db4d8-9zl92           1/1     Running   0             21m
+keda-operator-7fd48db845-c5xdb                     1/1     Running   1 (21m ago)   21m
+keda-operator-metrics-apiserver-57c995b7b7-g4ptd   1/1     Running   0             21m
+
+$ kubectl -n emarge get scaledobject,hpa
+NAME                              SCALETARGETKIND      SCALETARGETNAME   MIN   MAX   READY   ACTIVE   FALLBACK   PAUSED   TRIGGERS     AUTHENTICATIONS   AGE
+scaledobject.keda.sh/emarge-api   apps/v1.Deployment   emarge-api        2     4     True    False    False      False    prometheus                     21m
+
+NAME                                                      REFERENCE               TARGETS     MINPODS   MAXPODS   REPLICAS   AGE
+horizontalpodautoscaler.autoscaling/keda-hpa-emarge-api   Deployment/emarge-api   0/2 (avg)   2         4         2          21m
+
+## 2. Démonstration 1 — 27_keda.yml --tags demo-signatures (5 élèves)
+  creneau: 22:37-22:42 (Europe/Paris)
+  eleves: 5
+  heure_utc: '21:37:15'
+  refus: {}
+  signatures: 5
+  21:37:15 5 signatures
+  21:37:50 3 pods prêts
+  21:40:14 retour à 2 pods
+odin-cp-01                 : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+## 3. Démonstration 2 — même commande, 5 élèves
+  creneau: 22:43-22:48 (Europe/Paris)
+  eleves: 5
+  heure_utc: '21:43:10'
+  refus: {}
+  signatures: 5
+  21:43:10 5 signatures
+  21:43:28 3 pods prêts
+  21:46:14 retour à 2 pods
+odin-cp-01                 : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+  Pods dès 3 prêts (nœud, création) :
+  à 21:43:26
+  emarge-api-5744fc96b8-nw7wr   thor-wk-01   2026-12-12T21:34:18Z
+  emarge-api-5744fc96b8-r4vgk   tyr-wk-02    2026-12-12T21:43:24Z
+  emarge-api-5744fc96b8-zjwpz   tyr-wk-02    2026-12-12T21:34:16Z
+
+## 4. Démonstration 3 — -e eleves=8
+  creneau: 22:52-22:57 (Europe/Paris)
+  eleves: 8
+  heure_utc: '21:52:08'
+  refus: {}
+  signatures: 8
+  21:52:08 8 signatures
+  21:52:26 4 pods prêts
+  21:56:10 retour à 2 pods
+odin-cp-01                 : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+  Pods dès 4 prêts (nœud, création) :
+  à 21:52:27
+  emarge-api-5744fc96b8-ch65c   tyr-wk-02    2026-12-12T21:52:24Z
+  emarge-api-5744fc96b8-kzrhb   thor-wk-01   2026-12-12T21:52:24Z
+  emarge-api-5744fc96b8-nw7wr   thor-wk-01   2026-12-12T21:34:18Z
+  emarge-api-5744fc96b8-zjwpz   tyr-wk-02    2026-12-12T21:34:16Z
+
+## 5. État final
+$ kubectl -n emarge get pods -o wide (API)
+POD                           NOEUD        PRET
+emarge-api-5744fc96b8-nw7wr   thor-wk-01   True
+emarge-api-5744fc96b8-zjwpz   tyr-wk-02    True
+$ kubectl get pods -A | grep -vE "Running|Completed"
+  (aucun pod en erreur)
