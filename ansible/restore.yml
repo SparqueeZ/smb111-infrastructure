@@ -115,6 +115,27 @@
           register: replicas_avant
           changed_when: false
 
+        # KEDA (D-18) tient l'API d'Émarge à 2 pods au moins : sans pause, il la relancerait
+        # pendant la restauration. Rien à faire pour Keycloak, ni si KEDA n'est pas installé.
+        - name: Chercher la mise à l'échelle automatique (KEDA)
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", get, scaledobjects.keda.sh, -o, name]
+          register: keda_objets
+          changed_when: false
+          failed_when: keda_objets.rc != 0 and "the server doesn't have a resource type" not in keda_objets.stderr
+
+        - name: Mettre KEDA en pause
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", annotate, "{{ item }}", autoscaling.keda.sh/paused=true, --overwrite]
+          loop: "{{ keda_objets.stdout_lines }}"
+          changed_when: true
+
+        - name: Attendre la pause de KEDA
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", wait, --for=condition=Paused, "{{ item }}", --timeout=60s]
+          loop: "{{ keda_objets.stdout_lines }}"
+          changed_when: false
+
         - name: Arrêter l'application (réplicas à 0)
           ansible.builtin.command:
             argv: [kubectl, -n, "{{ restauration_ns }}", scale, deployment, "{{ item }}", --replicas=0]
@@ -180,6 +201,12 @@
           loop: "{{ replicas_avant.results | default([]) }}"
           loop_control:
             label: "{{ item.item }} : {{ item.stdout }} réplica(s)"
+          changed_when: true
+
+        - name: Réactiver KEDA
+          ansible.builtin.command:
+            argv: [kubectl, -n, "{{ restauration_ns }}", annotate, "{{ item }}", autoscaling.keda.sh/paused-]
+          loop: "{{ keda_objets.stdout_lines | default([]) }}"
           changed_when: true
 
         - name: Effacer le répertoire de travail (sauvegarde en clair)
