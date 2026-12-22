@@ -75,6 +75,25 @@ Mesure : lancer la sonde dans un second terminal pendant la maintenance.
 
 Le résultat est reporté dans D-17.
 
+## Test de panne d'un worker (D-19)
+
+`scripts/mesurer-panne-noeud.py` mesure la perte brutale d'un worker pendant une séance. Il ne coupe rien lui-même : la VM s'arrête et redémarre à la main dans CloudStack. À lancer hors séance réelle, VPN actif, après une sauvegarde (`backup.yml`).
+
+```bash
+export KUBECONFIG=~/.kube/asgard-admin.kubeconfig
+cd ~/smb111-infrastructure
+scripts/mesurer-panne-noeud.py thor-wk-01 --a-blanc   # répétition d'une minute, sans panne
+scripts/mesurer-panne-noeud.py thor-wk-01             # le vrai test, 15 à 20 min
+```
+
+1. Le script connecte les comptes de démonstration et ouvre une séance. Il refuse de continuer si le cluster n'est pas complet.
+2. Quand il affiche « ARRÊTEZ », arrêter la VM dans CloudStack : **Stop**, case **Force stop** (arrêt net ; sans elle, le système s'éteint proprement et le test est moins réaliste). La séance dure 15 minutes : couper dans les 8 minutes.
+3. Dix élèves signent, dont neuf après la panne. Chacun réessaie jusqu'à être accepté.
+4. Quand il affiche « RALLUMEZ », démarrer la VM (**Start**). Le script attend que tout soit de nouveau en double.
+5. Le bilan donne la durée de chaque coupure et compare les signatures acceptées à celles de la base. Journal et mesures : `~/rapports-asgard/`.
+
+Avant de relancer : attendre la fin de la séance précédente (Émarge refuse deux séances en même temps pour un groupe).
+
 ## Si un nœud ne revient pas
 
 1. Console CloudStack : la VM est-elle démarrée ? Lire sa console.

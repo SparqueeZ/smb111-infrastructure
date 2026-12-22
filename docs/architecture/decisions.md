@@ -558,7 +558,7 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
    - Une seule variable, `postgres_hote`, donne l'adresse de la base à Émarge, à Keycloak et au CronJob `postgres-sauvegarde` (D-16) : ils basculent ensemble. La sauvegarde lit le primaire, avec le compte de chaque application et non plus le superutilisateur. NetworkPolicies de `data` : opérateur vers les instances, réplication entre instances, applications et sauvegarde vers le service.
 2. **Keycloak : 2 réplicas**, un par worker. Cache distribué (`KC_CACHE=ispn`, `KC_CACHE_STACK=jdbc-ping` écrit explicitement) : les pods se découvrent par la base, pas besoin de service de plus. Stratégie `RollingUpdate` à la place de `Recreate`. NetworkPolicy dans `identity` : les pods Keycloak entre eux, ports JGroups.
 3. **Supervision** : Prometheus et Alertmanager à **2 réplicas** chacun, un par worker, un volume par réplica de Prometheus. Les deux Prometheus collectent la même chose. Les deux Alertmanager forment une grappe et n'envoient qu'un message à Discord. Loki reste seul (journaux perdus pendant la panne, acceptée).
-4. **Démonstration** : couper Thor pendant que `27_keda.yml --tags demo-signatures` fait signer des élèves, et relever la chronologie (bascule de la base, connexions, alerte Discord). Si la VM Mímir est en place (D-20), sa veille couvre en plus la panne de toute la supervision.
+4. **Démonstration** : couper Thor pendant que des élèves signent, et relever la chronologie (bascule de la base, connexions, alerte Discord) avec `scripts/mesurer-panne-noeud.py` ([maintenance.md](../procedures/maintenance.md)). Si la VM Mímir est en place (D-20), sa veille couvre en plus la panne de toute la supervision.
 
 **Alternatives.**
 

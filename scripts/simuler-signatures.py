@@ -111,6 +111,8 @@ def jeton(issuer: str, redirect_uri: str, username: str, password: str, totp_sec
 
 
 class Api:
+    delai = 20  # secondes avant d'abandonner un appel
+
     def __init__(self, base: str, token: str):
         self.base = base.rstrip("/") + "/api"
         self.token = token
@@ -121,7 +123,7 @@ class Api:
             data=json.dumps(corps).encode() if corps is not None else None,
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=20) as rep:
+            with urllib.request.urlopen(req, timeout=self.delai) as rep:
                 contenu = rep.read()
                 return rep.status, json.loads(contenu) if contenu else None
         except urllib.error.HTTPError as err:
@@ -157,6 +159,38 @@ def exiger(statut: int, corps, attendu: tuple, etape: str):
     return corps
 
 
+def preparer_seance(admin: Api, formateur: Api, eleves: list[str], fuseau: str, duree: int = DUREE_MINUTES):
+    """Groupe, inscriptions et séance qui commence maintenant. Renvoie (séance, début, fin)."""
+    # /me rattache demo-formateur à son compte Émarge.
+    exiger(*formateur.appel("GET", "/me"), (200,), "profil du formateur")
+    formations = exiger(*admin.appel("GET", "/formations"), (200,), "formations")
+    formation = next((f for f in formations if f["modules"]), None)
+    if not formation:
+        raise RuntimeError("aucune formation avec un module : charger le jeu de démonstration (20_emarge_demo.yml)")
+    groupes = exiger(*admin.appel("GET", f"/groupes?formationId={formation['id']}"), (200,), "groupes")
+    groupe = next((g for g in groupes if g.get("libelle") == GROUPE), None)
+    maintenant = datetime.datetime.now(ZoneInfo(fuseau))
+    if not groupe:
+        groupe = exiger(*admin.appel("POST", "/groupes", {
+            "formationId": formation["id"], "libelle": GROUPE, "annee": maintenant.year}), (201,), "création du groupe")
+    for eleve in eleves:
+        exiger(*admin.appel("POST", f"/groupes/{groupe['id']}/inscriptions", {
+            "identifiant": eleve, "prenom": "Élève", "nom": eleve[-2:],
+            "dateEntree": maintenant.date().isoformat()}), (201,), f"inscription de {eleve}")
+    formateurs = exiger(*admin.appel("GET", "/utilisateurs?profil=formateur"), (200,), "formateurs")
+    formateur_id = next(u["id"] for u in formateurs if u["identifiant"] == "demo-formateur")
+    fin = maintenant + datetime.timedelta(minutes=duree)
+    statut, seance = admin.appel("POST", "/seances", {
+        "moduleId": formation["modules"][0]["id"], "groupeId": groupe["id"], "formateurId": formateur_id,
+        "salle": SALLE, "date": maintenant.date().isoformat(),
+        "debut": maintenant.strftime("%H:%M"), "fin": fin.strftime("%H:%M")})
+    if statut == 409:
+        raise RuntimeError(f"séance précédente encore en cours : relancer après sa fin "
+                           f"({json.dumps(seance, ensure_ascii=False)})")
+    exiger(statut, seance, (201,), "planification de la séance")
+    return seance, maintenant, fin
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--eleves", type=int, default=5, help="nombre d'élèves qui signent (1 à 10)")
@@ -183,33 +217,8 @@ def main() -> int:
         jetons = dict(zip(eleves, pool.map(
             lambda u: jeton(args.issuer, redirect_uri, u, env["KC_ELEVES_PASSWORD"]), eleves)))
 
-    # 2. Préparation par le gestionnaire. /me rattache demo-formateur à son compte Émarge.
-    exiger(*formateur.appel("GET", "/me"), (200,), "profil du formateur")
-    formations = exiger(*admin.appel("GET", "/formations"), (200,), "formations")
-    formation = next((f for f in formations if f["modules"]), None)
-    if not formation:
-        raise RuntimeError("aucune formation avec un module : charger le jeu de démonstration (20_emarge_demo.yml)")
-    groupes = exiger(*admin.appel("GET", f"/groupes?formationId={formation['id']}"), (200,), "groupes")
-    groupe = next((g for g in groupes if g.get("libelle") == GROUPE), None)
-    maintenant = datetime.datetime.now(ZoneInfo(args.fuseau))
-    if not groupe:
-        groupe = exiger(*admin.appel("POST", "/groupes", {
-            "formationId": formation["id"], "libelle": GROUPE, "annee": maintenant.year}), (201,), "création du groupe")
-    for eleve in eleves:
-        exiger(*admin.appel("POST", f"/groupes/{groupe['id']}/inscriptions", {
-            "identifiant": eleve, "prenom": "Élève", "nom": eleve[-2:],
-            "dateEntree": maintenant.date().isoformat()}), (201,), f"inscription de {eleve}")
-    formateurs = exiger(*admin.appel("GET", "/utilisateurs?profil=formateur"), (200,), "formateurs")
-    formateur_id = next(u["id"] for u in formateurs if u["identifiant"] == "demo-formateur")
-    fin = maintenant + datetime.timedelta(minutes=DUREE_MINUTES)
-    statut, seance = admin.appel("POST", "/seances", {
-        "moduleId": formation["modules"][0]["id"], "groupeId": groupe["id"], "formateurId": formateur_id,
-        "salle": SALLE, "date": maintenant.date().isoformat(),
-        "debut": maintenant.strftime("%H:%M"), "fin": fin.strftime("%H:%M")})
-    if statut == 409:
-        raise RuntimeError(f"séance précédente encore en cours (5 min) : relancer après {DUREE_MINUTES} minutes "
-                           f"({json.dumps(seance, ensure_ascii=False)})")
-    exiger(statut, seance, (201,), "planification de la séance")
+    # 2. Préparation par le gestionnaire.
+    seance, maintenant, fin = preparer_seance(admin, formateur, eleves, args.fuseau)
 
     # 3. Le formateur ouvre l'émargement et affiche le QR code (valable 30 s).
     exiger(*formateur.appel("POST", f"/seances/{seance['id']}/ouverture"), (200,), "ouverture")
