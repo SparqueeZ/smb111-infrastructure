@@ -56,8 +56,8 @@ spec:
             summary: "Nœud {{ $labels.node }} indisponible"
             description: >-
               Le nœud {{ $labels.node }} n'est plus prêt depuis plus de 2 minutes.
-              Keycloak et Grafana repartent sur l'autre worker après 30 s ; les pods
-              avec volume (Prometheus, Loki, PostgreSQL) attendent le retour du nœud.
+              Émarge, Keycloak et PostgreSQL continuent sur l'autre worker. Grafana y
+              repart après 30 s ; Prometheus et Loki attendent le retour du nœud.
 
         # Moins de 2 répliques disponibles d'un Deployment d'Émarge depuis plus d'une minute :
         # l'application tourne sans redondance, ou ne tourne plus.

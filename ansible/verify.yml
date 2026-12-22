@@ -167,6 +167,16 @@
         i_emarge_prets: >-
           {{ pods | selectattr('metadata.namespace', 'equalto', 'emarge') | selectattr('status.phase', 'equalto', 'Running')
              | map(attribute='metadata.name') | select('match', '^emarge-(api|web)-') | list | length }}
+        # Nœuds qui portent un pod Keycloak prêt : deux attendus (D-19).
+        i_keycloak_noeuds: >-
+          {%- set r = [] -%}
+          {%- for p in pods if p.metadata.namespace == 'identity'
+                and (p.metadata.labels | default({}))['app.kubernetes.io/name'] | default('') == 'keycloak'
+                and p.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready')
+                    | selectattr('status', 'equalto', 'True') | list | length == 1 -%}
+          {%- set _ = r.append(p.spec.nodeName) -%}
+          {%- endfor -%}
+          {{ r | unique | sort }}
         i_certs: >-
           {%- set r = [] -%}
           {%- for c in certificats -%}
@@ -212,6 +222,10 @@
             nom: Émarge répond par Traefik, 4 pods (API et web) en route
             ok: "{{ v_emarge.status | default(0) == 401 and i_emarge_prets | int >= 4 }}"
             detail: "API : HTTP {{ v_emarge.status | default('injoignable') }}, {{ i_emarge_prets }} pods"
+          - section: Pods
+            nom: Keycloak, un pod prêt sur chaque worker
+            ok: "{{ i_keycloak_noeuds | length == 2 }}"
+            detail: "{{ i_keycloak_noeuds | join(', ') or 'aucun' }}"
           - section: Base de données
             nom: PostgreSQL, deux instances prêtes (asgard-pg)
             ok: "{{ postgres.readyInstances | default(0) | int == 2 }}"

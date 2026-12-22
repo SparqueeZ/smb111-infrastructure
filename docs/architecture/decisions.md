@@ -178,7 +178,7 @@ Vérification prévue par D-03, au fur et à mesure des déploiements.
 
 **Décision.** **Keycloak 26.8.2** tourne avec l'image officielle `quay.io/keycloak/keycloak`, dans le namespace `identity`.
 - Déploiement : un manifeste versionné (`kubernetes/keycloak/keycloak.yaml`), appliqué par `ansible/14_keycloak.yml`.
-- **Une réplique**, avec un cache local. Base `keycloak` du PostgreSQL de D-05.
+- **Une réplique**, avec un cache local (deux répliques et un cache partagé depuis D-19). Base `keycloak` du PostgreSQL de D-05.
 - Adresse : `https://auth.asgard.internal`, publiée par Traefik. Le certificat est émis par la racine Asgard.
 - Le realm `asgard` est entièrement décrit par Ansible : `ansible/15_realm.yml`, variables dans `group_vars/all/platform.yml`, secrets dans le vault. Aucun export de realm n'est versionné.
 
@@ -575,6 +575,12 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 - Copie d'essai : `emarge` (9 tables, 576 lignes) et `keycloak` (101 tables, 2 540 lignes), nombres de lignes identiques, 1 s par base.
 - Suppression brutale du pod primaire pendant des écritures continues : 19 s sans écriture possible (10:16:52 à 10:17:11 UTC), 22 tentatives refusées, 219 confirmées, **aucune écriture confirmée perdue**. L'ancien primaire est revenu en réplica en 30 s.
 - Cet essai couvre la perte du pod, pas celle du nœud : la détection y sera plus longue, à mesurer. Capture : [lot9-cloudnativepg.txt](../captures/lot9-cloudnativepg.txt).
+
+**Avancement : Keycloak (22/12/2026).** Deux pods, un par worker, caches partagés en TLS (`vendor_cluster_size` = 2 sur chacun). Ouverture réseau `keycloak-entre-pods` (ports 7800 et 57800) dans `network-policies.yaml`.
+- Passage de un à deux pods sans coupure de service : une requête sans réponse sur 76, une par seconde.
+- Une session ouverte est reconnue à chaque fois (20 contrôles, requêtes réparties entre les deux pods).
+- **Pas encore testé** : la session après la perte brutale des pods (`14_keycloak.yml --tags demo-session`). Capture : [lot9-keycloak-deux-pods.txt](../captures/lot9-keycloak-deux-pods.txt).
+- Pour changer de version mineure de Keycloak, arrêter d'abord les deux pods : deux versions ne doivent pas se mélanger dans la même grappe.
 
 **À vérifier pendant la mise en œuvre.**
 - La durée réelle de la bascule quand une VM s'arrête net : la détection passe par le nœud déclaré `NotReady`, puis la promotion du réplica.

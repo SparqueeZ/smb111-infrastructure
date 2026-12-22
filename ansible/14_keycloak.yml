@@ -65,6 +65,13 @@
         wait_timeout: 600
       tags: [keycloak]
 
+    # Available est vrai dès un pod prêt (maxUnavailable 1) : on attend la fin du remplacement.
+    - name: Attendre les deux pods à jour
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, /etc/kubernetes/admin.conf, -n, identity, rollout, status, deployment/keycloak, --timeout=600s]
+      changed_when: false
+      tags: [keycloak]
+
 - name: Contrôler l'accès HTTPS
   hosts: control_plane
   tasks:
@@ -85,3 +92,27 @@
         fail_msg: "Émetteur inattendu : {{ keycloak_discovery.json.issuer }}"
         quiet: true
       tags: [keycloak, check]
+
+# Supprime les deux pods l'un après l'autre : à lancer hors séance.
+# Sans suppression : --tags demo-session -e session_options=--sans-suppression
+- name: Démonstration — une session ouverte survit à la perte des pods Keycloak
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [never, demo-session]
+  tasks:
+    - name: Contrôler une session ouverte
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/../scripts/tester-session-keycloak.py {{ session_options | default('') }}"
+      environment:
+        KUBECONFIG: >-
+          {{ lookup('ansible.builtin.env', 'KUBECONFIG')
+             | default(lookup('ansible.builtin.env', 'HOME') ~ '/.kube/asgard-admin.kubeconfig', true) }}
+        KC_FORMATEUR_PASSWORD: "{{ vault_keycloak_demo_passwords['demo-formateur'] }}"
+        KC_ELEVES_PASSWORD: "{{ vault_keycloak_eleves_password }}"
+      register: demo_session
+      changed_when: true
+
+    - name: Chronologie (UTC)
+      ansible.builtin.debug:
+        msg: "{{ demo_session.stdout_lines }}"
