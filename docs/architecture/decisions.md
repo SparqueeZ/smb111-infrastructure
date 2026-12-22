@@ -439,7 +439,7 @@ Les pods avec volume local-path gardent les 5 minutes : Prometheus, Loki, Postgr
 
 **Raisons.** `pg_dump` est l'outil standard de PostgreSQL, il donne des fichiers portables d'une version à l'autre et se vérifie facilement. Le chiffrement par gpg avec une phrase de passe rangée dans le vault ne demande aucune clé de plus à gérer.
 
-**Vérification.** `26_sauvegardes.yml --tags check` le 12/12/2026 : `emarge.dump` de 1,1 Mo, `keycloak.dump` de 0,3 Mo, instantané etcd de 31 Mo (997 clés). `backup.yml` : archive de 32 Mo en 54 s, vérifiée sur le poste. Test de restauration (EXG TEC 02), répétition du 12/12/2026 avec `scripts/test-restauration.sh` : émargement témoin créé, sauvegarde (63 s), base `emarge` supprimée, restauration (13 s, 9 tables), témoin retrouvé. **Base indisponible 14 s.** Capture : [lot9-exg-tec-02-restauration.txt](../captures/lot9-exg-tec-02-restauration.txt).
+**Vérification.** `26_sauvegardes.yml --tags check` le 12/12/2026 : `emarge.dump` de 1,1 Mo, `keycloak.dump` de 0,3 Mo, instantané etcd de 31 Mo (997 clés). `backup.yml` : archive de 32 Mo en 54 s, vérifiée sur le poste. Test de restauration (EXG TEC 02), répétition du 12/12/2026 avec `scripts/test-restauration.sh` : émargement témoin créé, sauvegarde (63 s), base `emarge` supprimée, restauration (13 s, 9 tables), témoin retrouvé. **Base indisponible 14 s.** Capture : [lot9-exg-tec-02-restauration.txt](../captures/lot9-exg-tec-02-restauration.txt). Refait sur `asgard-pg` (D-19) le 22/12/2026 : sauvegarde 77 s, restauration 35 s, base indisponible 36 s, témoin retrouvé sur les deux instances (capture `lot9-restauration-asgard-pg.txt`).
 
 **Limites.**
 - **Perte de données jusqu'à 24 h** (D-05), sauf `backup.yml` lancé juste avant une intervention.

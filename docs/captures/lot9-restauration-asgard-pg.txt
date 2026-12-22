@@ -1,0 +1,76 @@
+Lot 9 — test de restauration sur asgard-pg (scripts/test-restauration.sh), 22/12/2026
+Heures locales (UTC+1) dans le script, UTC dans la sonde.
+
+[12:01:21] 0. État de départ
+NAME         STATUS   ROLES           AGE   VERSION
+odin-cp-01   Ready    control-plane   40d   v1.37.2
+thor-wk-01   Ready    <none>          40d   v1.37.2
+tyr-wk-02    Ready    <none>          40d   v1.37.2
+NAME         READY   UP-TO-DATE   AVAILABLE   AGE
+emarge-api   2/2     2            2           13d
+emarge-web   2/2     2            2           13d
+Émargements en base : 424
+
+[12:01:23] 1. Création de l'émargement témoin temoin-restauration-20261222T110121Z
+e66fe5c3-81cb-47a1-9152-72177cc995eb
+e66fe5c3-81cb-47a1-9152-72177cc995eb|alice|2026-12-18|present|temoin-restauration-20261222T110121Z
+
+[12:01:24] 2. Sauvegarde complète (backup.yml)
+    msg:
+    - 'Archive chiffrée : /home/leb/sauvegardes-asgard/asgard-2026-12-22T110127Z.tar.gpg'
+    - 'Déchiffrement et empreintes : OK'
+    -   - '       153  ./SHA256SUMS'
+        - '      1272  ./postgres/roles.sql'
+        - '       234  ./postgres/SHA256SUMS'
+        - '    315919  ./postgres/keycloak.dump'
+        - '   1173075  ./postgres/emarge.dump'
+        - '  35901472  ./etcd.db'
+        - '       385  ./LISEZMOI.txt'
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=3    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+odin-cp-01                 : ok=18   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+
+[12:02:41] 3. Incident simulé : suppression de la base emarge
+DROP DATABASE
+La base emarge n'existe plus. Code HTTP de l'API : 401
+
+[12:02:44] 4. Restauration (restore.yml)
+
+TASK [Résumé] ******************************************************************
+ok: [odin-cp-01] => 
+    msg:
+    - Base emarge restaurée depuis asgard-2026-12-22T110127Z.tar.gpg
+    - 'Tables : 9'
+    - 'Durée totale : 33 s'
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+odin-cp-01                 : ok=24   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+
+[12:03:19] 5. Vérification de l'émargement témoin
+e66fe5c3-81cb-47a1-9152-72177cc995eb|alice|2026-12-18|present|temoin-restauration-20261222T110121Z
+Émargements en base : 425
+Code HTTP de l'API : 401 (401 attendu : l'API répond)
+NAME                          READY   STATUS    RESTARTS        AGE   IP              NODE         NOMINATED NODE   READINESS GATES
+emarge-api-5744fc96b8-5smjx   1/1     Running   0               18s   10.244.24.245   thor-wk-01   <none>           <none>
+emarge-api-5744fc96b8-jwj7l   1/1     Running   0               18s   10.244.82.90    tyr-wk-02    <none>           <none>
+emarge-web-7c6744fcb5-d8rld   1/1     Running   1 (7d12h ago)   9d    10.244.82.71    tyr-wk-02    <none>           <none>
+emarge-web-7c6744fcb5-tpmnc   1/1     Running   1 (7d12h ago)   9d    10.244.24.196   thor-wk-01   <none>           <none>
+
+[12:03:23] Résultat
+Émargement témoin retrouvé : OK
+Durée de la sauvegarde       :   77 s
+Durée de la restauration     :   35 s
+Indisponibilité de la base   :   36 s (de la suppression à la fin de la restauration)
+
+Émargements après restauration : asgard-pg-1 = 425, asgard-pg-2 = 425
+
+Sonde toutes les 2 s, changements seulement : heure, code Émarge /api/me, code Keycloak
+11:01:21 401 200
+11:03:03 000 200
+11:03:09 503 200
+11:03:11 401 200
+Le code 401 seul ne prouve pas l'accès à la base : l'API refuse un appel sans jeton avant de la lire.
