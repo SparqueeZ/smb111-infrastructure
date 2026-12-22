@@ -14,10 +14,32 @@ prometheusOperator:
     enabled: false
   tls:
     enabled: false
+  # Nœud perdu : recréé ailleurs après 30 s au lieu de 5 min (D-15).
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
 
 # --- Prometheus ---
+# Deux instances, une par worker, chacune avec son volume (D-19). Elles collectent et évaluent
+# les alertes séparément : l'une continue si l'autre tombe. Pas de copie entre elles : chacune
+# n'a que ce qu'elle a collecté elle-même.
 prometheus:
+  # Grafana et KEDA restent sur la même instance : sans cela, un graphique changerait de
+  # source à chaque requête, avec des trous différents.
+  service:
+    sessionAffinity: ClientIP
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   prometheusSpec:
+    replicas: 2
+    podAntiAffinity: hard
     retention: 7d
     retentionSize: 8GB
     # Prend aussi les ServiceMonitor et règles hors du chart (Émarge, alertes du lot 8).
@@ -50,8 +72,17 @@ prometheus:
 # l'operator sous /etc/alertmanager/secrets/ : elle n'apparaît pas dans la configuration.
 # Routage et modèles de message : alertmanager-config.yaml, lu tel quel par 22_monitoring.yml
 # (alertmanager.config) : ses accolades de modèle appartiennent à Alertmanager, pas à Jinja.
+#
+# Deux instances, une par worker (D-19). Chaque Prometheus envoie ses alertes aux deux ; elles se
+# signalent les messages déjà partis (port 9094), pour n'en publier qu'un sur Discord. Si elles
+# ne se voient plus, un message peut arriver en double, jamais se perdre.
 alertmanager:
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   alertmanagerSpec:
+    replicas: 2
+    podAntiAffinity: hard
     secrets: [alertmanager-discord]
     resources:
       requests:
@@ -119,7 +150,7 @@ grafana:
       memory: 384Mi
   defaultDashboardsTimezone: Europe/Paris
   # Nœud perdu : Grafana (une réplique, sans volume) est recréé ailleurs après 30 s au lieu
-  # de 5 min. Prometheus garde le défaut : son volume est attaché au nœud.
+  # de 5 min. Prometheus garde le défaut : son volume est attaché au nœud, l'autre instance sert.
   tolerations:
     - key: node.kubernetes.io/not-ready
       operator: Exists
@@ -144,6 +175,17 @@ grafana:
 # manquerait sur le tableau « Pods en direct ». Coût : une cible de plus à fréquence
 # triple, quelques milliers de séries.
 kube-state-metrics:
+  # Une seule réplique (deux compteraient chaque objet deux fois), recréée ailleurs après 30 s :
+  # l'alerte sur les répliques d'Émarge en dépend.
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
   prometheus:
     monitor:
       http:

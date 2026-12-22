@@ -1,0 +1,27 @@
+Lot 9 — Prometheus et Alertmanager en deux instances (D-19), 22/12/2026, heures UTC
+
+NAME                              READY   STATUS    RESTARTS   AGE     IP              NODE         NOMINATED NODE   READINESS GATES
+alertmanager-kps-alertmanager-0   2/2     Running   0          5m14s   10.244.24.216   thor-wk-01   <none>           <none>
+alertmanager-kps-alertmanager-1   2/2     Running   0          5m24s   10.244.82.101   tyr-wk-02    <none>           <none>
+prometheus-kps-prometheus-0       2/2     Running   0          5m2s    10.244.24.212   thor-wk-01   <none>           <none>
+prometheus-kps-prometheus-1       2/2     Running   0          5m23s   10.244.82.103   tyr-wk-02    <none>           <none>
+
+NAME                                          MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/kps-alertmanager   1               N/A               1                     5m24s
+poddisruptionbudget.policy/kps-prometheus     1               N/A               1                     5m24s
+
+NAME                                                                             STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTES
+persistentvolumeclaim/prometheus-kps-prometheus-db-prometheus-kps-prometheus-0   Bound    pvc-5b480bf4-27d7-4dd5-b625-e0a32546ac6b   10Gi       RWO            local-path     <unset>         
+persistentvolumeclaim/prometheus-kps-prometheus-db-prometheus-kps-prometheus-1   Bound    pvc-ceaf8873-b5dd-4b2e-b310-6688af3877b5   10Gi       RWO            local-path     <unset>         
+persistentvolumeclaim/storage-loki-0                                             Bound    pvc-07bcfa2a-d3d2-4985-bc6c-a3c52ddef81c   10Gi       RWO            local-path     <unset>         
+
+Grappe Alertmanager : 2 membres vus par chaque instance
+Cibles en échec : aucune, sur les deux Prometheus
+
+Test Discord : alerte envoyée aux deux Alertmanager, compteurs additionnés, relevés de nouveau 40 s plus tard
+    msg: 'Envoi réussi : 0.0 -> 1.0 notification(s) Discord, aucun échec.'
+    alertmanager-0 : 1 message ; alertmanager-1 : 0 message ; échecs : 0
+
+verify.yml : 17 contrôles sur 17
+    - '| Pods | Prometheus et Alertmanager, un pod prêt sur chaque worker | OK | Prometheus
+        : thor-wk-01, tyr-wk-02 ; Alertmanager : thor-wk-01, tyr-wk-02 |'

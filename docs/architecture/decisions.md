@@ -583,6 +583,12 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 - **Limite mesurée** : première suppression, aucune erreur. Seconde suppression, **46 s pendant lesquelles les connexions échouent** (erreur 500 après 5 s d'attente), alors que l'autre pod est en route. Le pod mort n'a pas fermé ses liens réseau : le survivant attend sa réponse pour enregistrer chaque code de connexion, jusqu'à le déclarer perdu. Un nœud coupé net devrait produire le même effet. Durée du même ordre que la détection d'un nœud perdu par Kubernetes (environ 40 s, D-15) : réglage par défaut conservé, à mesurer pendant la coupure de Thor.
 - Pour changer de version mineure de Keycloak, arrêter d'abord les deux pods : deux versions ne doivent pas se mélanger dans la même grappe.
 
+**Avancement : supervision (22/12/2026).** Deux Prometheus et deux Alertmanager, un de chaque par worker (anti-affinité obligatoire), un volume par Prometheus. Capture : [lot9-supervision-deux.txt](../captures/lot9-supervision-deux.txt).
+- Une alerte envoyée aux deux Alertmanager donne **un seul message Discord** (`22_monitoring.yml --tags test-discord`).
+- Le second Prometheus part sans historique : il aura les 7 jours complets le 29/12/2026. L'historique du premier est conservé. Grafana et KEDA restent sur la même instance (`sessionAffinity: ClientIP`) : un graphique peut donc montrer un historique court d'ici là.
+- kube-state-metrics et l'operator restent à une réplique, recréés ailleurs après 30 s (D-15).
+- Les contrôles du compteur Discord (`22`, `25`) additionnent les deux instances.
+
 **À vérifier pendant la mise en œuvre.**
 - La durée réelle de la bascule quand une VM s'arrête net : la détection passe par le nœud déclaré `NotReady`, puis la promotion du réplica.
 - La place sur le disque de Tyr : il portera en plus une instance PostgreSQL (10 Gi) et un Prometheus (10 Gi).
