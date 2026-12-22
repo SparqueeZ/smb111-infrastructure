@@ -1,0 +1,108 @@
+---
+# PostgreSQL en deux instances, une par worker (décision D-19). Gabarit appliqué par
+# ansible/13_cloudnativepg.yml. Mots de passe : Secrets asgard-pg-* de 12_secrets.yml.
+#
+# Services créés par l'opérateur dans data :
+#   asgard-pg-rw   le primaire, suit la bascule : c'est lui que les applications utilisent
+#   asgard-pg-ro   les réplicas seulement
+#   asgard-pg-r    n'importe quelle instance
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: asgard-pg
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  instances: 2
+  imageName: "{{ cnpg_postgres_image }}"
+
+  bootstrap:
+    initdb:
+      database: emarge
+      owner: emarge
+      secret:
+        name: asgard-pg-emarge
+      # Mêmes réglages que l'instance unique de D-05.
+      encoding: UTF8
+      localeCollate: en_US.utf8
+      localeCType: en_US.utf8
+      dataChecksums: true
+
+  managed:
+    roles:
+      - name: keycloak
+        ensure: present
+        login: true
+        passwordSecret:
+          name: asgard-pg-keycloak
+
+  # Compte postgres sans mot de passe : inaccessible par le réseau.
+  enableSuperuserAccess: false
+
+  postgresql:
+    parameters:
+      log_connections: "on"
+    # Une écriture attend le réplica quand il est là (aucune perte à la bascule), et
+    # n'attend plus quand il est absent (le service continue sur une seule instance).
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+
+  # Jamais deux instances sur le même worker.
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+
+  storage:
+    storageClass: local-path
+    size: "{{ postgres_storage }}"
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+---
+# Une base par application, fermée aux autres comptes.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: emarge
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  cluster:
+    name: asgard-pg
+  name: emarge
+  owner: emarge
+  permissions:
+    all:
+      - name: public
+        type: revoke
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  cluster:
+    name: asgard-pg
+  name: keycloak
+  owner: keycloak
+  encoding: UTF8
+  localeCollate: en_US.utf8
+  localeCType: en_US.utf8
+  # template0 : seul modèle qui accepte des réglages régionaux explicites.
+  template: template0
+  permissions:
+    all:
+      - name: public
+        type: revoke

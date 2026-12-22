@@ -549,11 +549,12 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 
 **Décision.**
 
-1. **PostgreSQL : CloudNativePG**, opérateur 1.31.0 (10/12/2026 ; Kubernetes 1.35 à 1.37 pris en charge d'après ses notes de version), namespace `cnpg-system`. Cluster `asgard-pg` de **2 instances** dans `data`, une par worker (anti-affinité obligatoire), volumes `local-path`.
+1. **PostgreSQL : CloudNativePG**, opérateur 1.31.0, chart 0.30.0 (10/12/2026 ; Kubernetes 1.35 à 1.37 pris en charge d'après ses notes de version), namespace `cnpg-system`. Cluster `asgard-pg` de **2 instances** dans `data`, une par worker (anti-affinité obligatoire), volumes `local-path`.
    - Réplication en continu du primaire vers le réplica. Si le primaire disparaît, l'opérateur promeut le réplica et redirige le service `asgard-pg-rw` : Émarge et Keycloak s'y connectent (`PGHOST`, `KC_DB_URL_HOST`).
    - Image **PostgreSQL 18** fixée (le défaut de CloudNativePG 1.31 est la 19) : même version majeure que les sauvegardes de D-16, pas de montée de version pendant la migration.
    - Réplication synchrone en mode « préféré » (`dataDurability: preferred`) : une écriture attend le réplica quand il est là (pas de perte de données à la bascule), et n'attend plus quand il est absent (les écritures continuent sur un seul nœud).
-   - Migration : import des bases `emarge` et `keycloak` et des rôles depuis l'ancien StatefulSet (`bootstrap.initdb.import`, type `monolith`), après une sauvegarde `backup.yml` fraîche. Coupure d'Émarge et de Keycloak pendant la bascule, annoncée.
+   - Rôles et bases **déclarés dans le manifeste** (`managed.roles`, objets `Database`), pas importés à la création : le même fichier sert à la mise en place et à une reconstruction depuis zéro. Les données sont copiées à part par `ansible/migration-postgres.yml` (`pg_dump` puis `pg_restore` en une transaction, comptage des lignes de chaque table des deux côtés). La copie finale se fait applications arrêtées, après une sauvegarde `backup.yml` fraîche.
+   - Opérateur à **2 réplicas**, un par worker : c'est lui qui déclenche la bascule, il ne doit pas disparaître avec le primaire.
    - Le CronJob `postgres-sauvegarde` (D-16) lit le service `asgard-pg-r` (n'importe quelle instance). NetworkPolicies de `data` : opérateur vers les instances, réplication entre instances, applications et sauvegarde vers le service.
 2. **Keycloak : 2 réplicas**, un par worker. Cache distribué (`KC_CACHE=ispn`, `KC_CACHE_STACK=jdbc-ping` écrit explicitement) : les pods se découvrent par la base, pas besoin de service de plus. Stratégie `RollingUpdate` à la place de `Recreate`. NetworkPolicy dans `identity` : les pods Keycloak entre eux, ports JGroups.
 3. **Supervision** : Prometheus et Alertmanager à **2 réplicas** chacun, un par worker, un volume par réplica de Prometheus. Les deux Prometheus collectent la même chose. Les deux Alertmanager forment une grappe et n'envoient qu'un message à Discord. Loki reste seul (journaux perdus pendant la panne, acceptée).
@@ -569,6 +570,11 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 | Patroni, Zalando operator | Écartées : CloudNativePG était déjà le choix du DAT (note de choix) et l'option gardée ouverte par D-05 |
 
 **Répartiteur de charge CloudStack (vérifié le 22/12/2026).** D-17 le croyait sans contrôle de santé. Ports 80 et 443 de Tyr bloqués pendant 2 minutes (paquets ignorés, comme une VM éteinte), 2 requêtes par seconde sur Émarge : 12 échecs sur 420, tous dans les 10 premières secondes, puis aucun jusqu'à la fin du blocage ni au retour de Tyr. Le répartiteur écarte donc seul un worker muet : rien à corriger. Capture : [lot9-repartiteur.txt](../captures/lot9-repartiteur.txt).
+
+**Avancement : PostgreSQL (22/12/2026).** `ansible/13_cloudnativepg.yml` a mis en place `asgard-pg` à côté de l'ancienne instance. **Les applications utilisent encore l'ancienne.**
+- Copie d'essai : `emarge` (9 tables, 576 lignes) et `keycloak` (101 tables, 2 540 lignes), nombres de lignes identiques, 1 s par base.
+- Suppression brutale du pod primaire pendant des écritures continues : 19 s sans écriture possible (10:16:52 à 10:17:11 UTC), 22 tentatives refusées, 219 confirmées, **aucune écriture confirmée perdue**. L'ancien primaire est revenu en réplica en 30 s.
+- Cet essai couvre la perte du pod, pas celle du nœud : la détection y sera plus longue, à mesurer. Capture : [lot9-cloudnativepg.txt](../captures/lot9-cloudnativepg.txt).
 
 **À vérifier pendant la mise en œuvre.**
 - La durée réelle de la bascule quand une VM s'arrête net : la détection passe par le nœud déclaré `NotReady`, puis la promotion du réplica.

@@ -15,6 +15,12 @@
         state: present
         definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/alertes.yaml') | from_yaml_all | list }}"
 
+    - name: Collecte des métriques de PostgreSQL (cluster asgard-pg, D-19)
+      kubernetes.core.k8s:
+        kubeconfig: /etc/kubernetes/admin.conf
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/asgard-pg.yaml') | from_yaml }}"
+
 - name: Contrôler les alertes
   hosts: control_plane
   become: true

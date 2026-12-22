@@ -1,0 +1,16 @@
+---
+# Métriques de chaque instance (rôle, retard de réplication), lues par Prometheus.
+# Appliqué par ansible/24_alertes.yml : la CRD PodMonitor vient de 22_monitoring.yml.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: asgard-pg
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  selector:
+    matchLabels:
+      cnpg.io/cluster: asgard-pg
+  podMetricsEndpoints:
+    - port: metrics
