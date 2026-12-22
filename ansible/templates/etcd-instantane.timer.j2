@@ -1,0 +1,12 @@
+# Géré par Ansible (26_sauvegardes.yml). Ne pas modifier sur le nœud.
+# Chaque nuit, un quart d'heure après la sauvegarde PostgreSQL (heure locale du nœud).
+[Unit]
+Description=Instantané etcd quotidien
+
+[Timer]
+OnCalendar=*-*-* 02:45:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

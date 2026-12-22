@@ -1,0 +1,102 @@
+---
+# Maintenance d'un nœud, incluse par maintenance.yml (un nœud à la fois, serial: 1).
+# Variables : maintenance_redemarrage, plan_de_controle.
+- name: Contrôler que tous les nœuds sont Ready avant de commencer
+  ansible.builtin.command:
+    argv: [kubectl, wait, --for=condition=Ready, nodes, --all, --timeout=60s]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: false
+
+- name: Contrôler qu'Émarge est complet avant de commencer
+  ansible.builtin.command:
+    argv: [kubectl, -n, emarge, rollout, status, "deployment/{{ item }}", --timeout=120s]
+  loop: [emarge-api, emarge-web]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: false
+
+- name: Mettre à jour les paquets
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 600
+    upgrade: safe
+  register: maintenance_apt
+
+- name: Nettoyer les paquets inutiles
+  ansible.builtin.apt:
+    autoremove: true
+    autoclean: true
+
+- name: Savoir si le système demande un redémarrage
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: maintenance_reboot_flag
+
+- name: Décider du redémarrage
+  ansible.builtin.set_fact:
+    maintenance_reboot: >-
+      {{ maintenance_redemarrage == 'toujours'
+         or (maintenance_redemarrage == 'si_necessaire' and maintenance_reboot_flag.stat.exists) }}
+
+- name: Mettre le nœud en maintenance (cordon et drain, PostgreSQL excepté)
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - drain
+      - "{{ inventory_hostname }}"
+      - --ignore-daemonsets
+      - --delete-emptydir-data
+      - --pod-selector=app.kubernetes.io/name!=postgres
+      - --timeout=300s
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: true
+
+- name: Redémarrer le nœud
+  ansible.builtin.reboot:
+    reboot_timeout: 900
+    msg: Redémarrage de maintenance (ansible maintenance.yml)
+  when: maintenance_reboot | bool
+
+# Après le redémarrage d'Odin, l'API met une à deux minutes à revenir.
+- name: Attendre l'API Kubernetes
+  ansible.builtin.command:
+    argv: [kubectl, get, --raw, /readyz]
+  delegate_to: "{{ plan_de_controle }}"
+  register: maintenance_api
+  changed_when: false
+  retries: 60
+  delay: 5
+  until: maintenance_api.rc == 0
+
+- name: Attendre le nœud Ready
+  ansible.builtin.command:
+    argv: [kubectl, wait, --for=condition=Ready, "node/{{ inventory_hostname }}", --timeout=600s]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: false
+
+- name: Remettre le nœud en service (uncordon)
+  ansible.builtin.command:
+    argv: [kubectl, uncordon, "{{ inventory_hostname }}"]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: true
+
+- name: Attendre PostgreSQL prêt
+  ansible.builtin.command:
+    argv: [kubectl, -n, data, wait, --for=condition=Ready, pod/postgres-0, --timeout=600s]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: false
+
+# Anti-affinité obligatoire entre réplicas (kubernetes/emarge/deployments.yaml) : pendant le
+# drain d'un worker, son réplica attend (Pending) et revient sur ce nœud après l'uncordon.
+# Le PodDisruptionBudget (minAvailable 1) garantit qu'un réplica sert toujours.
+- name: Attendre Émarge complet avant de passer au nœud suivant
+  ansible.builtin.command:
+    argv: [kubectl, -n, emarge, rollout, status, "deployment/{{ item }}", --timeout=600s]
+  loop: [emarge-api, emarge-web]
+  delegate_to: "{{ plan_de_controle }}"
+  changed_when: false
+
+- name: Résumé du nœud
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} : paquets {{ 'mis à jour' if maintenance_apt.changed else 'déjà à jour' }},
+      {{ 'redémarré' if maintenance_reboot | bool else 'pas de redémarrage' }}, remis en service.

@@ -1,0 +1,158 @@
+---
+# Lot 9 — sauvegarde logique quotidienne de PostgreSQL (décision D-16), appliquée par
+# ansible/26_sauvegardes.yml. Gabarit Jinja : valeurs dans group_vars/all/platform.yml.
+#
+# Chaque nuit, pg_dump (format custom) des bases {{ sauvegarde_pg_bases | join(', ') }} et des
+# rôles (sans mot de passe) dans /sauvegardes/<date>/ sur le volume Mimir, avec un fichier
+# SHA256SUMS. Les dossiers de plus de {{ sauvegarde_pg_retention_jours }} jours sont supprimés.
+# Le volume est local à un worker : backup.yml rapatrie une copie chiffrée hors du cluster.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ sauvegarde_volume }}
+  namespace: data
+  labels:
+    app.kubernetes.io/name: postgres-sauvegarde
+    app.kubernetes.io/part-of: asgard
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: "{{ sauvegarde_volume_taille }}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-sauvegarde
+  namespace: data
+  labels:
+    app.kubernetes.io/name: postgres-sauvegarde
+    app.kubernetes.io/part-of: asgard
+data:
+  sauvegarder.sh: |
+    #!/bin/bash
+    # Sauvegarde logique : un dossier daté par exécution, écrit sous un nom provisoire puis
+    # renommé quand tout est vérifié. Un dossier sans suffixe est donc toujours complet.
+    set -euo pipefail
+    horodatage="$(date -u +%Y-%m-%dT%H%M%SZ)"
+    final="/sauvegardes/${horodatage}"
+    partiel="${final}.partiel"
+    mkdir -p "${partiel}"
+    export PGHOST=postgres.data.svc.cluster.local PGUSER=postgres
+    # Rôles et droits globaux, sans les mots de passe (ils viennent du vault, 13_postgres.yml).
+    pg_dumpall --globals-only --no-role-passwords > "${partiel}/roles.sql"
+    for base in {{ sauvegarde_pg_bases | join(' ') }}; do
+      pg_dump --format=custom --compress=6 --dbname="${base}" --file="${partiel}/${base}.dump"
+      # Contrôle : l'archive est lisible et contient des tables. grep -c lit toute la sortie
+      # (grep -q s'arrêterait au premier résultat et pg_restore recevrait SIGPIPE).
+      tables="$(pg_restore --list "${partiel}/${base}.dump" | grep -c " TABLE " || true)"
+      if [ "${tables}" -eq 0 ]; then echo "ERREUR ${base} : aucune table" >&2; exit 1; fi
+      echo "${base} : ${tables} tables"
+    done
+    (cd "${partiel}" && sha256sum -- * > SHA256SUMS)
+    mv "${partiel}" "${final}"
+    # Rétention, et dossiers partiels laissés par une exécution interrompue.
+    find /sauvegardes -mindepth 1 -maxdepth 1 -type d -name "*.partiel" -mmin +60 -exec rm -rf {} +
+    find /sauvegardes -mindepth 1 -maxdepth 1 -type d -mmin +$(( {{ sauvegarde_pg_retention_jours }} * 24 * 60 )) -exec rm -rf {} +
+    ls -l "${final}"
+    echo "SAUVEGARDE ${horodatage}"
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-sauvegarde
+  namespace: data
+  labels:
+    app.kubernetes.io/name: postgres-sauvegarde
+    app.kubernetes.io/part-of: asgard
+spec:
+  schedule: "{{ sauvegarde_pg_horaire }}"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres-sauvegarde
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-sauvegarde
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-dump
+              # Même image que le serveur : pg_dump de la même version majeure.
+              image: "{{ postgres_image }}"
+              command: [bash, /scripts/sauvegarder.sh]
+              env:
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-superuser
+                      key: password
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: sauvegardes
+                  mountPath: /sauvegardes
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: sauvegardes
+              persistentVolumeClaim:
+                claimName: {{ sauvegarde_volume }}
+            - name: scripts
+              configMap:
+                name: postgres-sauvegarde
+            - name: tmp
+              emptyDir: {}
+---
+# Refus par défaut des flux entrants dans data (19_network_policies.yml) : seul le pod de
+# sauvegarde du namespace data est ajouté aux clients de PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sauvegarde-vers-postgres
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-sauvegarde
+      ports:
+        - port: 5432
+          protocol: TCP

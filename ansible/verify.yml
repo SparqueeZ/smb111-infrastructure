@@ -1,0 +1,286 @@
+---
+# Lot 9 — vérifications de l'état de la plateforme (EXG FCT 05), sans rien modifier.
+#   ansible-playbook verify.yml
+#
+# Produit un rapport Markdown sur le poste (rapport_dossier_local/verification-<date>.md),
+# l'affiche, puis échoue si un contrôle est en ÉCHEC (utilisable avant une démonstration ou
+# après une maintenance). Contrôles :
+#   nœuds Ready, pods en échec, certificats (cert-manager et kubeadm), ports exposés par l'ACL
+#   Heimdall (ouverts et fermés), liaisons RBAC OIDC, sauvegardes récentes.
+- name: Contrôles dans le cluster
+  hosts: control_plane
+  become: true
+  gather_facts: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Lire les nœuds
+      ansible.builtin.command:
+        argv: [kubectl, get, nodes, -o, json]
+      register: v_noeuds
+      changed_when: false
+
+    - name: Lire les pods
+      ansible.builtin.command:
+        argv: [kubectl, get, pods, -A, -o, json]
+      register: v_pods
+      changed_when: false
+
+    - name: Lire les certificats cert-manager
+      ansible.builtin.command:
+        argv: [kubectl, get, certificates.cert-manager.io, -A, -o, json]
+      register: v_certificats
+      changed_when: false
+
+    - name: Lire l'expiration des certificats kubeadm
+      ansible.builtin.command:
+        argv: [kubeadm, certs, check-expiration, -o, json]
+      register: v_kubeadm_certs
+      changed_when: false
+
+    - name: Lire les liaisons RBAC des groupes Keycloak
+      ansible.builtin.command:
+        argv: [kubectl, get, clusterrolebindings, -l, app.kubernetes.io/managed-by=ansible, -o, json]
+      register: v_rbac
+      changed_when: false
+
+    - name: Tester les droits des groupes Keycloak (kubectl auth can-i)
+      ansible.builtin.command:
+        argv: [kubectl, auth, can-i, "{{ item.verbe }}", "{{ item.ressource }}", --all-namespaces,
+               "--as={{ k8s_oidc_prefix }}verification", "--as-group={{ k8s_oidc_prefix }}{{ item.groupe }}"]
+      loop:
+        - {groupe: k8s-lecteurs, verbe: list, ressource: pods, attendu: "yes"}
+        - {groupe: k8s-lecteurs, verbe: delete, ressource: pods, attendu: "no"}
+        - {groupe: k8s-admins, verbe: delete, ressource: nodes, attendu: "yes"}
+      register: v_can_i
+      changed_when: false
+      failed_when: v_can_i.stdout not in ['yes', 'no']
+
+    - name: Lire le CronJob de sauvegarde
+      ansible.builtin.command:
+        argv: [kubectl, -n, data, get, cronjob, postgres-sauvegarde, -o, json]
+      register: v_cronjob
+      changed_when: false
+      failed_when: false
+
+    - name: Chercher le dernier instantané etcd
+      ansible.builtin.find:
+        paths: "{{ etcd_instantane_dossier }}"
+        patterns: "etcd-*.db"
+      register: v_etcd
+
+    - name: Chercher des fichiers de sauvegarde en clair oubliés sur Odin
+      ansible.builtin.find:
+        paths: /root
+        patterns: ["sauvegarde-*", "restauration", "asgard-*.tar.gpg"]
+        file_type: any
+      register: v_restes
+
+
+- name: Rapport
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cp: "{{ hostvars[groups['control_plane'][0]] }}"
+    noeuds: "{{ (cp.v_noeuds.stdout | from_json)['items'] }}"
+    pods: "{{ (cp.v_pods.stdout | from_json)['items'] }}"
+    certificats: "{{ (cp.v_certificats.stdout | from_json)['items'] }}"
+    kubeadm_certs: "{{ (cp.v_kubeadm_certs.stdout | from_json).certificates }}"
+    rbac_noms: "{{ (cp.v_rbac.stdout | from_json)['items'] | map(attribute='metadata.name') | list }}"
+    cronjob: "{{ cp.v_cronjob.stdout | from_json if cp.v_cronjob.rc == 0 else {} }}"
+    ports_attendus:
+      - {ip: "{{ asgard_admin_ip }}", port: 22, ouvert: true}
+      - {ip: "{{ asgard_admin_ip }}", port: "{{ k8s_api_port }}", ouvert: true}
+      - {ip: "{{ asgard_app_ip }}", port: 80, ouvert: true}
+      - {ip: "{{ asgard_app_ip }}", port: 443, ouvert: true}
+      - {ip: "{{ asgard_admin_ip }}", port: 2379, ouvert: false}
+      - {ip: "{{ asgard_admin_ip }}", port: 10250, ouvert: false}
+      - {ip: "{{ asgard_admin_ip }}", port: 5432, ouvert: false}
+      - {ip: "{{ asgard_app_ip }}", port: 22, ouvert: false}
+      - {ip: "{{ asgard_app_ip }}", port: 9100, ouvert: false}
+      - {ip: "{{ asgard_app_ip }}", port: 30000, ouvert: false}
+  tasks:
+    # Un port fermé (refusé ou filtré) se traduit par un délai dépassé.
+    - name: Tester les ports TCP depuis le poste (ACL Heimdall)
+      ansible.builtin.wait_for:
+        host: "{{ item.ip }}"
+        port: "{{ item.port | int }}"
+        timeout: 4
+      loop: "{{ ports_attendus }}"
+      loop_control:
+        label: "{{ item.ip }}:{{ item.port }}"
+      register: v_ports
+      failed_when: false
+
+    - name: Interroger le DNS interne (53/udp, IP d'administration)
+      ansible.builtin.command:
+        argv: [python3, "{{ playbook_dir }}/../scripts/requete-dns.py", "{{ asgard_admin_ip }}", "{{ emarge_hostname }}"]
+      register: v_dns
+      changed_when: false
+      failed_when: false
+
+    - name: Interroger Émarge par Traefik (401 attendu sans jeton)
+      ansible.builtin.uri:
+        url: "https://{{ emarge_hostname }}/api/me"
+        status_code: [401]
+      register: v_emarge
+      failed_when: false
+
+    - name: Chercher les archives rapatriées
+      ansible.builtin.find:
+        paths: "{{ sauvegarde_dossier_local }}"
+        patterns: "asgard-*.tar.gpg"
+      register: v_archives
+
+    # Dates : horodatages epoch (now().timestamp() est l'heure locale, cohérente avec mtime) ;
+    # dates ISO de Kubernetes lues avec leur fuseau (Z).
+    - name: Calculer les indicateurs
+      ansible.builtin.set_fact:
+        maintenant: "{{ now().timestamp() }}"
+        i_noeuds: >-
+          {%- set r = [] -%}
+          {%- for n in noeuds -%}
+          {%- set _ = r.append({'nom': n.metadata.name,
+                                'pret': (n.status.conditions | selectattr('type', 'equalto', 'Ready') | first).status == 'True',
+                                'cordon': n.spec.unschedulable | default(false)}) -%}
+          {%- endfor -%}
+          {{ r }}
+        i_pods_ko: >-
+          {%- set r = [] -%}
+          {%- for p in pods -%}
+          {%- if p.status.phase not in ['Running', 'Succeeded'] -%}
+          {%- set _ = r.append(p.metadata.namespace ~ '/' ~ p.metadata.name ~ ' (' ~ p.status.phase ~ ')') -%}
+          {%- elif p.status.phase == 'Running' and (p.status.containerStatuses | default([]) | rejectattr('ready') | list) -%}
+          {%- set _ = r.append(p.metadata.namespace ~ '/' ~ p.metadata.name ~ ' (non prêt)') -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ r }}
+        i_emarge_prets: >-
+          {{ pods | selectattr('metadata.namespace', 'equalto', 'emarge') | selectattr('status.phase', 'equalto', 'Running')
+             | map(attribute='metadata.name') | select('match', '^emarge-(api|web)-') | list | length }}
+        i_certs: >-
+          {%- set r = [] -%}
+          {%- for c in certificats -%}
+          {%- set pret = (c.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready')
+                          | map(attribute='status') | first | default('False')) == 'True' -%}
+          {%- set fin = c.status.notAfter | default('1970-01-01T00:00:00Z') -%}
+          {%- set _ = r.append({'nom': c.metadata.namespace ~ '/' ~ c.metadata.name, 'pret': pret, 'fin': fin[:10],
+                                'jours': (((fin | to_datetime('%Y-%m-%dT%H:%M:%S%z')).timestamp() - now().timestamp()) / 86400) | round(0) | int}) -%}
+          {%- endfor -%}
+          {{ r }}
+        i_kubeadm_jours: "{{ ((kubeadm_certs | map(attribute='residualTime') | map('int') | min) / 86400) | round(0) | int }}"
+        i_kubeadm_proche: "{{ (kubeadm_certs | sort(attribute='residualTime') | first).name }}"
+        i_ports: >-
+          {%- set r = [] -%}
+          {%- for p in v_ports.results -%}
+          {%- set ouvert = not ('Timeout' in (p.msg | default(''))) -%}
+          {%- set _ = r.append({'cible': p.item.ip ~ ':' ~ p.item.port, 'ouvert': ouvert, 'conforme': ouvert == p.item.ouvert}) -%}
+          {%- endfor -%}
+          {{ r }}
+        i_sauvegarde_age_h: >-
+          {{ ((now().timestamp() - (cronjob.status.lastSuccessfulTime | to_datetime('%Y-%m-%dT%H:%M:%S%z')).timestamp()) / 3600) | round(1)
+             if cronjob.status.lastSuccessfulTime is defined else -1 }}
+        i_etcd_age_h: >-
+          {{ ((now().timestamp() - (cp.v_etcd.files | map(attribute='mtime') | max)) / 3600) | round(1) if cp.v_etcd.files else -1 }}
+        i_archive: "{{ (v_archives.files | sort(attribute='mtime') | last) if v_archives.files else {} }}"
+
+    - name: Évaluer les contrôles
+      ansible.builtin.set_fact:
+        controles:
+          - section: Nœuds
+            nom: Trois nœuds Ready
+            ok: "{{ i_noeuds | length == 3 and i_noeuds | rejectattr('pret') | list | length == 0 }}"
+            detail: "{{ i_noeuds | map(attribute='nom') | zip(i_noeuds | map(attribute='pret')) | map('join', ' Ready=') | join(', ') }}"
+          - section: Nœuds
+            nom: Aucun nœud en maintenance (cordon)
+            ok: "{{ i_noeuds | selectattr('cordon') | list | length == 0 }}"
+            detail: "{{ i_noeuds | selectattr('cordon') | map(attribute='nom') | join(', ') or 'aucun' }}"
+          - section: Pods
+            nom: Aucun pod en échec
+            ok: "{{ i_pods_ko | length == 0 }}"
+            detail: "{{ i_pods_ko | join(', ') or 'aucun' }} ({{ pods | length }} pods)"
+          - section: Pods
+            nom: Émarge répond par Traefik, 4 pods (API et web) en route
+            ok: "{{ v_emarge.status | default(0) == 401 and i_emarge_prets | int >= 4 }}"
+            detail: "API : HTTP {{ v_emarge.status | default('injoignable') }}, {{ i_emarge_prets }} pods"
+          - section: Certificats
+            nom: Certificats cert-manager prêts, plus de 14 jours
+            ok: "{{ i_certs | rejectattr('pret') | list | length == 0 and i_certs | map(attribute='jours') | min > 14 }}"
+            detail: >-
+              {{ i_certs | sort(attribute='jours') | map(attribute='nom')
+                 | zip(i_certs | sort(attribute='jours') | map(attribute='fin')) | map('join', ' ') | join(', ') }}
+          - section: Certificats
+            nom: Certificats kubeadm, plus de 30 jours
+            ok: "{{ i_kubeadm_jours | int > 30 }}"
+            detail: "le plus proche : {{ i_kubeadm_proche }}, {{ i_kubeadm_jours }} jours"
+          - section: Exposition
+            nom: Ports attendus ouverts, ports internes fermés (depuis le poste)
+            ok: "{{ i_ports | rejectattr('conforme') | list | length == 0 }}"
+            detail: >-
+              ouverts : {{ i_ports | selectattr('ouvert') | map(attribute='cible') | join(' ') }} ;
+              fermés : {{ i_ports | rejectattr('ouvert') | map(attribute='cible') | join(' ') }}
+              {%- if i_ports | rejectattr('conforme') | list %} ; NON CONFORMES : {{ i_ports | rejectattr('conforme')
+                 | map(attribute='cible') | join(' ') }}{% endif %}
+          - section: Exposition
+            nom: DNS interne (53/udp)
+            ok: "{{ v_dns.rc == 0 and asgard_app_ip in v_dns.stdout_lines }}"
+            detail: "{{ emarge_hostname }} → {{ v_dns.stdout_lines | join(' ') or 'pas de réponse' }}"
+          - section: RBAC
+            nom: Liaisons des groupes Keycloak présentes
+            ok: "{{ k8s_oidc_rbac | map(attribute='group') | map('regex_replace', '^', 'oidc-') | difference(rbac_noms) | length == 0 }}"
+            detail: "{{ rbac_noms | select('match', '^oidc-') | join(', ') }}"
+          - section: RBAC
+            nom: Droits des groupes conformes (kubectl auth can-i)
+            ok: "{{ cp.v_can_i.results | map(attribute='stdout') | list == cp.v_can_i.results | map(attribute='item.attendu') | list }}"
+            detail: >-
+              {% for r in cp.v_can_i.results %}{{ r.item.groupe }} {{ r.item.verbe }} {{ r.item.ressource }} : {{ r.stdout
+              }}{{ ', ' if not loop.last }}{% endfor %}
+          - section: Sauvegardes
+            nom: Sauvegarde PostgreSQL réussie depuis moins de 26 h
+            ok: "{{ 0 <= i_sauvegarde_age_h | float < 26 }}"
+            detail: "{{ 'il y a ' ~ i_sauvegarde_age_h ~ ' h' if i_sauvegarde_age_h | float >= 0 else 'aucune sauvegarde réussie' }}"
+          - section: Sauvegardes
+            nom: Instantané etcd de moins de 26 h
+            ok: "{{ 0 <= i_etcd_age_h | float < 26 }}"
+            detail: "{{ cp.v_etcd.files | length }} instantané(s) sur Odin, le plus récent il y a {{ i_etcd_age_h }} h"
+          - section: Sauvegardes
+            nom: Archive chiffrée rapatriée sur le poste
+            ok: "{{ i_archive.path is defined }}"
+            detail: "{{ i_archive.path | default('aucune') | basename }} ({{ v_archives.files | length }} archive(s))"
+          - section: Sauvegardes
+            nom: Aucune sauvegarde en clair oubliée sur Odin
+            ok: "{{ cp.v_restes.files | length == 0 }}"
+            detail: "{{ cp.v_restes.files | map(attribute='path') | join(', ') or 'rien' }}"
+
+    - name: Créer le dossier des rapports
+      ansible.builtin.file:
+        path: "{{ rapport_dossier_local }}"
+        state: directory
+        mode: "0755"
+
+    - name: Écrire le rapport
+      ansible.builtin.copy:
+        dest: "{{ rapport_dossier_local }}/verification-{{ now(fmt='%Y-%m-%dT%H%M%S') }}.md"
+        mode: "0644"
+        content: |
+          # Vérification de la plateforme Asgard
+
+          {{ now(fmt='%d/%m/%Y %H:%M:%S') }}, verify.yml (lot 9) : {{ controles | selectattr('ok') | list | length }} contrôles OK sur {{ controles | length }}.
+
+          | Domaine | Contrôle | Résultat | Détail |
+          |---|---|---|---|
+          {% for c in controles %}
+          | {{ c.section }} | {{ c.nom }} | {{ 'OK' if c.ok else '**ÉCHEC**' }} | {{ c.detail | trim | replace('|', '/') }} |
+          {% endfor %}
+      register: v_rapport
+
+    - name: Afficher le rapport
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', v_rapport.dest).splitlines() }}"
+
+    - name: Échouer si un contrôle est en échec
+      ansible.builtin.assert:
+        that: controles | rejectattr('ok') | list | length == 0
+        fail_msg: "Contrôles en échec : {{ controles | rejectattr('ok') | map(attribute='nom') | join(' ; ') }}"
+        success_msg: Tous les contrôles sont OK

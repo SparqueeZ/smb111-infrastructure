@@ -1,0 +1,148 @@
+---
+# Lot 9 — sauvegardes dans le cluster (décision D-16) :
+#   - PostgreSQL : CronJob pg_dump quotidien vers le volume Mimir (kubernetes/data/sauvegarde.yaml) ;
+#   - etcd : etcdctl et etcdutl sur Odin, instantané quotidien par un timer systemd ;
+#   - alertes Discord si la sauvegarde PostgreSQL manque ou échoue.
+# Le rapatriement chiffré hors du cluster est fait par backup.yml, la restauration par restore.yml.
+- name: Sauvegarde PostgreSQL
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Déployer le volume Mimir, le CronJob et sa NetworkPolicy
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../kubernetes/data/sauvegarde.yaml') | from_yaml_all | list }}"
+      tags: [postgres]
+
+    - name: Déployer les alertes des sauvegardes
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../kubernetes/monitoring/alertes-sauvegardes.yaml') | from_yaml_all | list }}"
+      tags: [alertes]
+
+- name: Instantané etcd
+  hosts: control_plane
+  become: true
+  vars:
+    etcd_outils_dir: "/usr/local/lib/etcd-{{ etcd_outils_version }}"
+  tasks:
+    - name: Télécharger etcd, empreinte vérifiée, version {{ etcd_outils_version }}
+      ansible.builtin.get_url:
+        url: "https://github.com/etcd-io/etcd/releases/download/{{ etcd_outils_version }}/etcd-{{ etcd_outils_version }}-linux-amd64.tar.gz"
+        dest: "/root/etcd-{{ etcd_outils_version }}-linux-amd64.tar.gz"
+        checksum: "sha256:{{ etcd_outils_sha256 }}"
+        mode: "0600"
+      tags: [etcd]
+
+    - name: Créer le répertoire des outils etcd
+      ansible.builtin.file:
+        path: "{{ etcd_outils_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [etcd]
+
+    # Seulement les deux clients : le serveur etcd reste celui du pod statique de kubeadm.
+    - name: Extraire etcdctl et etcdutl
+      ansible.builtin.unarchive:
+        src: "/root/etcd-{{ etcd_outils_version }}-linux-amd64.tar.gz"
+        dest: "{{ etcd_outils_dir }}"
+        remote_src: true
+        extra_opts: [--strip-components=1]
+        include:
+          - "etcd-{{ etcd_outils_version }}-linux-amd64/etcdctl"
+          - "etcd-{{ etcd_outils_version }}-linux-amd64/etcdutl"
+        creates: "{{ etcd_outils_dir }}/etcdutl"
+      tags: [etcd]
+
+    - name: Placer etcdctl et etcdutl dans le PATH
+      ansible.builtin.file:
+        src: "{{ etcd_outils_dir }}/{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
+        state: link
+      loop: [etcdctl, etcdutl]
+      tags: [etcd]
+
+    - name: Créer le répertoire des instantanés (root seulement)
+      ansible.builtin.file:
+        path: "{{ etcd_instantane_dossier }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      tags: [etcd]
+
+    - name: Déposer le script d'instantané
+      ansible.builtin.template:
+        src: etcd-instantane.sh.j2
+        dest: /usr/local/sbin/etcd-instantane
+        owner: root
+        group: root
+        mode: "0750"
+      tags: [etcd]
+
+    - name: Déposer le service et le timer systemd
+      ansible.builtin.template:
+        src: "etcd-instantane.{{ item }}.j2"
+        dest: "/etc/systemd/system/etcd-instantane.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      notify: Recharger systemd
+      tags: [etcd]
+
+    - name: Appliquer les unités systemd modifiées
+      ansible.builtin.meta: flush_handlers
+
+    - name: Activer le timer quotidien
+      ansible.builtin.systemd_service:
+        name: etcd-instantane.timer
+        enabled: true
+        state: started
+      tags: [etcd]
+
+  handlers:
+    - name: Recharger systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+- name: Vérifications des sauvegardes
+  hosts: control_plane
+  become: true
+  tags: [never, check]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Lancer une sauvegarde PostgreSQL maintenant
+      ansible.builtin.command:
+        argv: [kubectl, -n, data, create, job, "postgres-sauvegarde-controle-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}", --from=cronjob/postgres-sauvegarde]
+      register: sauvegarde_job
+      changed_when: true
+
+    - name: Attendre la fin de la sauvegarde
+      ansible.builtin.command:
+        argv: [kubectl, -n, data, wait, --for=condition=complete, --timeout=600s, "{{ sauvegarde_job.stdout.split()[0] }}"]
+      changed_when: false
+
+    - name: Lire le journal de la sauvegarde
+      ansible.builtin.command:
+        argv: [kubectl, -n, data, logs, "{{ sauvegarde_job.stdout.split()[0] }}"]
+      register: sauvegarde_journal
+      changed_when: false
+
+    - name: Lancer un instantané etcd maintenant
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/etcd-instantane]
+      register: etcd_journal
+      changed_when: true
+
+    - name: Afficher les résultats
+      ansible.builtin.debug:
+        msg: "{{ sauvegarde_journal.stdout_lines + etcd_journal.stdout_lines }}"

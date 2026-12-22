@@ -1,0 +1,292 @@
+---
+# Lot 9 — sauvegarde complète rapatriée hors du cluster (décision D-16, EXG TEC 02).
+#   ansible-playbook backup.yml
+#
+# 1. Sauvegarde PostgreSQL immédiate (Job créé depuis le CronJob postgres-sauvegarde).
+# 2. Instantané etcd sur Odin (/usr/local/sbin/etcd-instantane).
+# 3. Les deux sont réunis dans une archive tar chiffrée sur Odin (GnuPG, AES-256, phrase
+#    vault_sauvegarde_passphrase), rapatriée sur le poste dans sauvegarde_dossier_local.
+# 4. Sur le poste, l'archive est déchiffrée dans un répertoire temporaire et les empreintes
+#    SHA-256 de chaque fichier sont contrôlées, puis le répertoire est effacé.
+#
+# Rien ne reste en clair hors du cluster : le répertoire de travail d'Odin est supprimé dans
+# tous les cas, et seule l'archive chiffrée est gardée sur le poste.
+- name: Sauvegarde dans le cluster
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    sauvegarde_horodatage: "{{ now(utc=true, fmt='%Y-%m-%dT%H%M%SZ') }}"
+    sauvegarde_travail: "/root/sauvegarde-{{ sauvegarde_horodatage }}"
+    sauvegarde_archive: "asgard-{{ sauvegarde_horodatage }}.tar.gpg"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  module_defaults:
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    # now() est réévalué à chaque usage : on fige l'horodatage une fois pour toutes.
+    - name: Figer l'horodatage de la sauvegarde
+      ansible.builtin.set_fact:
+        sauvegarde_horodatage: "{{ sauvegarde_horodatage }}"
+
+    - name: Sauvegarder, chiffrer et rapatrier
+      block:
+        - name: Lancer la sauvegarde PostgreSQL
+          ansible.builtin.command:
+            argv: [kubectl, -n, data, create, job, "{{ sauvegarde_job_nom }}", --from=cronjob/postgres-sauvegarde]
+          vars:
+            sauvegarde_job_nom: "postgres-sauvegarde-manuelle-{{ sauvegarde_horodatage | lower | regex_replace('[^0-9a-z]', '') }}"
+          register: sauvegarde_job
+          changed_when: true
+
+        - name: Attendre la fin de la sauvegarde PostgreSQL
+          ansible.builtin.command:
+            argv: [kubectl, -n, data, wait, --for=condition=complete, --timeout=600s, "{{ sauvegarde_job.stdout.split()[0] }}"]
+          changed_when: false
+
+        - name: Lire le nom du dossier produit
+          ansible.builtin.command:
+            argv: [kubectl, -n, data, logs, "{{ sauvegarde_job.stdout.split()[0] }}"]
+          register: sauvegarde_journal
+          changed_when: false
+
+        - name: Retenir le dossier de la sauvegarde PostgreSQL
+          ansible.builtin.set_fact:
+            sauvegarde_pg_dossier: "{{ sauvegarde_journal.stdout | regex_findall('SAUVEGARDE (\\S+)') | first }}"
+
+        - name: Prendre un instantané etcd
+          ansible.builtin.command:
+            argv: [/usr/local/sbin/etcd-instantane]
+          register: etcd_journal
+          changed_when: true
+
+        # Pod de lecture du volume Mimir : le volume local-path est attaché à un worker, le
+        # planificateur place le pod sur ce nœud. Lecture seule, aucun accès réseau utile.
+        - name: Démarrer le pod de lecture du volume Mimir
+          kubernetes.core.k8s:
+            state: present
+            wait: true
+            wait_condition:
+              type: Ready
+              status: "True"
+            wait_timeout: 180
+            definition:
+              apiVersion: v1
+              kind: Pod
+              metadata:
+                name: mimir-lecture
+                namespace: data
+                labels:
+                  app.kubernetes.io/name: mimir-lecture
+                  app.kubernetes.io/part-of: asgard
+              spec:
+                restartPolicy: Never
+                activeDeadlineSeconds: 900
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 999
+                  runAsGroup: 999
+                  seccompProfile:
+                    type: RuntimeDefault
+                containers:
+                  - name: lecture
+                    image: "{{ postgres_image }}"
+                    command: [sleep, "900"]
+                    resources:
+                      requests:
+                        cpu: 10m
+                        memory: 16Mi
+                      limits:
+                        memory: 64Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: [ALL]
+                    volumeMounts:
+                      - name: sauvegardes
+                        mountPath: /sauvegardes
+                        readOnly: true
+                volumes:
+                  - name: sauvegardes
+                    persistentVolumeClaim:
+                      claimName: "{{ sauvegarde_volume }}"
+                      readOnly: true
+
+        - name: Créer le répertoire de travail (root seulement)
+          ansible.builtin.file:
+            path: "{{ sauvegarde_travail }}/postgres"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Copier la sauvegarde PostgreSQL depuis le volume Mimir
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              kubectl -n data exec mimir-lecture -- tar -C /sauvegardes/{{ sauvegarde_pg_dossier }} -cf - .
+              | tar -C {{ sauvegarde_travail }}/postgres -xf -
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Contrôler les empreintes de la sauvegarde PostgreSQL
+          ansible.builtin.command:
+            argv: [sha256sum, --check, --strict, SHA256SUMS]
+            chdir: "{{ sauvegarde_travail }}/postgres"
+          changed_when: false
+
+        - name: Copier l'instantané etcd
+          ansible.builtin.copy:
+            src: "{{ etcd_journal.stdout | regex_findall('INSTANTANE (\\S+)') | first }}"
+            dest: "{{ sauvegarde_travail }}/etcd.db"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Décrire le contenu de l'archive
+          ansible.builtin.copy:
+            dest: "{{ sauvegarde_travail }}/LISEZMOI.txt"
+            owner: root
+            group: root
+            mode: "0600"
+            content: |
+              Sauvegarde Asgard {{ sauvegarde_horodatage }} (backup.yml, lot 9, décision D-16).
+              postgres/  : pg_dump format custom de {{ sauvegarde_pg_bases | join(', ') }}, rôles, SHA256SUMS
+                           (dossier {{ sauvegarde_pg_dossier }} du volume {{ sauvegarde_volume }}).
+              etcd.db    : instantané etcd du cluster (contient les Secrets Kubernetes).
+              Restauration de la base : ansible-playbook restore.yml (docs/procedures/sauvegarde-restauration.md).
+
+        - name: Calculer les empreintes de l'archive
+          ansible.builtin.shell:
+            cmd: sha256sum etcd.db LISEZMOI.txt > SHA256SUMS
+            chdir: "{{ sauvegarde_travail }}"
+          changed_when: true
+
+        # Phrase transmise par un descripteur de fichier : ni dans la ligne de commande, ni dans
+        # le journal d'Ansible.
+        - name: Chiffrer l'archive (GnuPG, AES-256)
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              tar -C {{ sauvegarde_travail | dirname }} -cf - {{ sauvegarde_travail | basename }}
+              | gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3
+              --symmetric --cipher-algo AES256 --compress-algo none
+              --output /root/{{ sauvegarde_archive }}
+              3< <(printf '%s' "$SAUVEGARDE_PASSPHRASE")
+            executable: /bin/bash
+          environment:
+            SAUVEGARDE_PASSPHRASE: "{{ vault_sauvegarde_passphrase }}"
+          changed_when: true
+          no_log: true
+
+        - name: Rapatrier l'archive chiffrée sur le poste de contrôle
+          ansible.builtin.fetch:
+            src: "/root/{{ sauvegarde_archive }}"
+            dest: "{{ sauvegarde_dossier_local }}/"
+            flat: true
+
+      always:
+        - name: Effacer le répertoire de travail et l'archive sur Odin
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ sauvegarde_travail }}"
+            - "/root/{{ sauvegarde_archive }}"
+
+        - name: Arrêter le pod de lecture du volume Mimir
+          kubernetes.core.k8s:
+            state: absent
+            kind: Pod
+            name: mimir-lecture
+            namespace: data
+            wait: true
+
+- name: Contrôle de l'archive sur le poste
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    sauvegarde_horodatage: "{{ hostvars[groups['control_plane'][0]].sauvegarde_horodatage }}"
+    sauvegarde_archive: "{{ sauvegarde_dossier_local }}/asgard-{{ sauvegarde_horodatage }}.tar.gpg"
+  tasks:
+    - name: Protéger le dossier des archives
+      ansible.builtin.file:
+        path: "{{ sauvegarde_dossier_local }}"
+        state: directory
+        mode: "0700"
+
+    - name: Protéger l'archive
+      ansible.builtin.file:
+        path: "{{ sauvegarde_archive }}"
+        mode: "0600"
+
+    - name: Déchiffrer et contrôler l'archive
+      block:
+        - name: Créer un répertoire temporaire
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: asgard-controle-
+          register: controle_dir
+
+        - name: Déchiffrer l'archive
+          ansible.builtin.shell:
+            cmd: >-
+              set -o pipefail;
+              gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 --decrypt {{ sauvegarde_archive }}
+              3< <(printf '%s' "$SAUVEGARDE_PASSPHRASE")
+              | tar -C {{ controle_dir.path }} -xf -
+            executable: /bin/bash
+          environment:
+            SAUVEGARDE_PASSPHRASE: "{{ vault_sauvegarde_passphrase }}"
+          changed_when: false
+          no_log: true
+
+        - name: Contrôler les empreintes après déchiffrement
+          ansible.builtin.shell:
+            cmd: >-
+              cd {{ controle_dir.path }}/sauvegarde-{{ sauvegarde_horodatage }}
+              && sha256sum --check --strict SHA256SUMS
+              && cd postgres && sha256sum --check --strict SHA256SUMS
+            executable: /bin/bash
+          register: controle_empreintes
+          changed_when: false
+
+        - name: Lister le contenu de l'archive
+          ansible.builtin.command:
+            argv: [find, ., -type, f, -printf, "%10s  %p\n"]
+            chdir: "{{ controle_dir.path }}/sauvegarde-{{ sauvegarde_horodatage }}"
+          register: controle_contenu
+          changed_when: false
+
+      always:
+        - name: Effacer le contenu déchiffré
+          ansible.builtin.file:
+            path: "{{ controle_dir.path }}"
+            state: absent
+          when: controle_dir.path is defined
+
+    - name: Lister les archives du poste
+      ansible.builtin.find:
+        paths: "{{ sauvegarde_dossier_local }}"
+        patterns: "asgard-*.tar.gpg"
+      register: archives_locales
+
+    - name: Supprimer les archives les plus anciennes
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ (archives_locales.files | sort(attribute='mtime', reverse=true))[sauvegarde_archives_locales_gardees:] }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Résumé
+      ansible.builtin.debug:
+        msg:
+          - "Archive chiffrée : {{ sauvegarde_archive }}"
+          - "Déchiffrement et empreintes : OK"
+          - "{{ controle_contenu.stdout_lines }}"

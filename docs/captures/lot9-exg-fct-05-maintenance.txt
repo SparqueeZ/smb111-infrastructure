@@ -1,0 +1,95 @@
+Lot 9 — EXG FCT 05 : maintenance des trois nœuds (maintenance.yml) et disponibilité mesurée
+12/12/2026. Sonde : scripts/sonde-disponibilite.sh, une requête page + API par seconde, depuis le poste par le VPN.
+
+=== maintenance.yml : bilan
+odin-cp-01                 : ok=16   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+thor-wk-01                 : ok=16   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+tyr-wk-02                  : ok=16   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+=== Sonde : requêtes en échec et bilan (les lignes ok sont retirées : 235 au total)
+Sonde de https://emarge.asgard.internal — journal : /home/romain/rapports-asgard/sonde-maintenance.log
+21:47:07 page=200 api=000  3117 ms ÉCHEC
+21:47:17 page=200 api=000  3103 ms ÉCHEC
+21:47:21 page=200 api=000  3066 ms ÉCHEC
+21:47:25 page=000 api=401  3084 ms ÉCHEC
+21:47:37 page=200 api=503   171 ms ÉCHEC
+21:47:38 page=200 api=503   172 ms ÉCHEC
+21:47:39 page=200 api=503   170 ms ÉCHEC
+21:47:40 page=200 api=503   172 ms ÉCHEC
+21:47:42 page=200 api=503   170 ms ÉCHEC
+21:47:43 page=200 api=503   174 ms ÉCHEC
+21:47:44 page=200 api=503   181 ms ÉCHEC
+21:47:45 page=200 api=503   175 ms ÉCHEC
+21:47:46 page=200 api=503   175 ms ÉCHEC
+21:47:48 page=200 api=503   174 ms ÉCHEC
+21:47:49 page=200 api=503   170 ms ÉCHEC
+21:47:50 page=200 api=503   170 ms ÉCHEC
+21:47:51 page=200 api=503   173 ms ÉCHEC
+21:47:52 page=200 api=503   172 ms ÉCHEC
+21:47:53 page=200 api=503   171 ms ÉCHEC
+21:47:55 page=200 api=503   171 ms ÉCHEC
+21:47:56 page=200 api=503   172 ms ÉCHEC
+21:47:57 page=200 api=503   171 ms ÉCHEC
+21:47:58 page=200 api=503   172 ms ÉCHEC
+21:47:59 page=200 api=503   179 ms ÉCHEC
+21:48:01 page=200 api=503   172 ms ÉCHEC
+21:48:02 page=200 api=503   176 ms ÉCHEC
+21:48:03 page=200 api=503   174 ms ÉCHEC
+21:48:04 page=200 api=503   174 ms ÉCHEC
+21:48:05 page=200 api=503   172 ms ÉCHEC
+21:48:06 page=200 api=503   175 ms ÉCHEC
+21:48:08 page=200 api=503   172 ms ÉCHEC
+21:48:09 page=200 api=503   176 ms ÉCHEC
+21:48:10 page=200 api=503   171 ms ÉCHEC
+21:48:11 page=200 api=503   171 ms ÉCHEC
+21:48:12 page=200 api=503   169 ms ÉCHEC
+21:48:14 page=200 api=503   168 ms ÉCHEC
+21:48:15 page=200 api=503   178 ms ÉCHEC
+21:48:16 page=200 api=503   174 ms ÉCHEC
+21:48:17 page=200 api=503   174 ms ÉCHEC
+21:48:18 page=200 api=503   171 ms ÉCHEC
+21:48:19 page=200 api=503   172 ms ÉCHEC
+21:48:21 page=200 api=503   170 ms ÉCHEC
+21:48:22 page=200 api=503   174 ms ÉCHEC
+21:48:23 page=200 api=503   169 ms ÉCHEC
+21:48:24 page=200 api=503   177 ms ÉCHEC
+21:48:25 page=200 api=503   173 ms ÉCHEC
+21:48:27 page=200 api=503   170 ms ÉCHEC
+21:49:25 page=000 api=401  3116 ms ÉCHEC
+21:49:37 page=000 api=401  3097 ms ÉCHEC
+21:49:44 page=000 api=000  6035 ms ÉCHEC
+21:49:48 page=000 api=401  3116 ms ÉCHEC
+21:51:51 page=000 api=000  6027 ms ÉCHEC
+21:51:58 page=000 api=000  6061 ms ÉCHEC
+21:52:05 page=000 api=000  6060 ms ÉCHEC
+21:52:09 page=000 api=401  3044 ms ÉCHEC
+
+Bilan : 290 sondes, 55 en échec (18 %).
+Interruption : 21:47:07 → 21:47:08
+Interruption : 21:47:17 → 21:47:26
+Interruption : 21:47:37 → 21:48:28
+Interruption : 21:49:25 → 21:49:26
+Interruption : 21:49:37 → 21:49:50
+Interruption : 21:51:51 → 21:52:10
+
+=== verify.yml après la maintenance
+# Vérification de la plateforme Asgard
+
+12/12/2026 21:54:04, verify.yml (lot 9) : 14 contrôles OK sur 14.
+
+| Domaine | Contrôle | Résultat | Détail |
+|---|---|---|---|
+| Nœuds | Trois nœuds Ready | OK | odin-cp-01 Ready=True, thor-wk-01 Ready=True, tyr-wk-02 Ready=True |
+| Nœuds | Aucun nœud en maintenance (cordon) | OK | aucun |
+| Pods | Aucun pod en échec | OK | aucun (45 pods) |
+| Pods | Émarge répond par Traefik, 4 pods (API et web) en route | OK | API : HTTP 401, 4 pods |
+| Certificats | Certificats cert-manager prêts, plus de 14 jours | OK | identity/auth 2027-03-03, emarge/emarge 2027-03-08, monitoring/grafana 2027-03-08, cert-manager/asgard-intermediate-ca 2029-11-30, cert-manager/asgard-root-ca 2036-11-28 |
+| Certificats | Certificats kubeadm, plus de 30 jours | OK | le plus proche : admin.conf, 334 jours |
+| Exposition | Ports attendus ouverts, ports internes fermés (depuis le poste) | OK | ouverts : 10.0.50.31:22 10.0.50.31:6443 10.0.50.33:80 10.0.50.33:443 ; fermés : 10.0.50.31:2379 10.0.50.31:10250 10.0.50.31:5432 10.0.50.33:22 10.0.50.33:9100 10.0.50.33:30000 |
+| Exposition | DNS interne (53/udp) | OK | emarge.asgard.internal → 10.0.50.33 |
+| RBAC | Liaisons des groupes Keycloak présentes | OK | oidc-k8s-admins, oidc-k8s-lecteurs |
+| RBAC | Droits des groupes conformes (kubectl auth can-i) | OK | k8s-lecteurs list pods : yes, k8s-lecteurs delete pods : no, k8s-admins delete nodes : yes |
+| Sauvegardes | Sauvegarde PostgreSQL réussie depuis moins de 26 h | OK | il y a 0.2 h |
+| Sauvegardes | Instantané etcd de moins de 26 h | OK | 4 instantané(s) sur Odin, le plus récent il y a 0.2 h |
+| Sauvegardes | Archive chiffrée rapatriée sur le poste | OK | asgard-2026-12-12T204441Z.tar.gpg (2 archive(s)) |
+| Sauvegardes | Aucune sauvegarde en clair oubliée sur Odin | OK | rien |

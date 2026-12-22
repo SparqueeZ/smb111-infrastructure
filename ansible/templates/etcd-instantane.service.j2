@@ -1,0 +1,10 @@
+# Géré par Ansible (26_sauvegardes.yml). Ne pas modifier sur le nœud.
+[Unit]
+Description=Instantané etcd du cluster Asgard (lot 9, D-16)
+After=kubelet.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-instantane
+Nice=10
+IOSchedulingClass=idle
