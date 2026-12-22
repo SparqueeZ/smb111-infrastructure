@@ -19,9 +19,19 @@ temoin="temoin-restauration-$(date -u +%Y%m%dT%H%M%SZ)"
 
 heure() { date '+%H:%M:%S'; }
 etape() { printf '\n\033[1m[%s] %s\033[0m\n' "$(heure)" "$*"; }
-psql_emarge() {
-  kubectl -n data exec postgres-0 -c postgres -- psql -U postgres -d emarge -v ON_ERROR_STOP=1 -tAc "$1"
+# Instance primaire du cluster asgard-pg, relue à chaque appel : elle peut changer (D-19).
+primaire() {
+  kubectl -n data get pod -l cnpg.io/cluster=asgard-pg,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}'
 }
+psql_emarge() {
+  kubectl -n data exec "$(primaire)" -c postgres -- psql -U postgres -d emarge -v ON_ERROR_STOP=1 -tAc "$1"
+}
+
+adresse="$(kubectl -n emarge get configmap emarge-config -o jsonpath='{.data.PGHOST}')"
+case "${adresse}" in
+  asgard-pg-rw.*) ;;
+  *) echo "Émarge lit ${adresse}, pas asgard-pg : test refusé." >&2; exit 1 ;;
+esac
 
 etape "0. État de départ"
 kubectl get nodes
@@ -47,7 +57,7 @@ debut_sauvegarde=$(date +%s)
 fin_sauvegarde=$(date +%s)
 
 etape "3. Incident simulé : suppression de la base emarge"
-kubectl -n data exec postgres-0 -c postgres -- psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+kubectl -n data exec "$(primaire)" -c postgres -- psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE emarge WITH (FORCE)"
 debut_incident=$(date +%s)
 if psql_emarge "SELECT 1" 2>/dev/null; then echo "ERREUR : la base existe encore"; exit 1; fi

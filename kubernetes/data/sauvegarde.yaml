@@ -39,14 +39,24 @@ data:
     final="/sauvegardes/${horodatage}"
     partiel="${final}.partiel"
     mkdir -p "${partiel}"
-    export PGHOST=postgres.data.svc.cluster.local PGUSER=postgres
-    # Rôles et droits globaux, sans les mots de passe (ils viennent du vault, 13_postgres.yml).
-    pg_dumpall --globals-only --no-role-passwords > "${partiel}/roles.sql"
+    # Chaque base est lue avec le compte de son application : aucun accès superutilisateur par
+    # le réseau (le compte postgres d'asgard-pg n'en a pas, D-19).
+    export PGHOST={{ postgres_hote }}
+    compte() {
+      PGUSER="$1"
+      PGPASSWORD="$(cat "/etc/postgres-app/$1-password")"
+      export PGUSER PGPASSWORD
+    }
+    # Rôles et droits globaux, sans les mots de passe (ils viennent du vault). Pour mémoire :
+    # les rôles sont recréés par les manifestes, pas par la restauration.
+    compte {{ sauvegarde_pg_bases | first }}
+    pg_dumpall --database={{ sauvegarde_pg_bases | first }} --globals-only --no-role-passwords > "${partiel}/roles.sql"
     for base in {{ sauvegarde_pg_bases | join(' ') }}; do
+      compte "${base}"
       pg_dump --format=custom --compress=6 --dbname="${base}" --file="${partiel}/${base}.dump"
       # Contrôle : l'archive est lisible et contient des tables. grep -c lit toute la sortie
       # (grep -q s'arrêterait au premier résultat et pg_restore recevrait SIGPIPE).
-      tables="$(pg_restore --list "${partiel}/${base}.dump" | grep -c " TABLE " || true)"
+      tables="$(pg_restore --list "${partiel}/${base}.dump" | grep -c " TABLE public " || true)"
       if [ "${tables}" -eq 0 ]; then echo "ERREUR ${base} : aucune table" >&2; exit 1; fi
       echo "${base} : ${tables} tables"
     done
@@ -99,12 +109,6 @@ spec:
               # Même image que le serveur : pg_dump de la même version majeure.
               image: "{{ postgres_image }}"
               command: [bash, /scripts/sauvegarder.sh]
-              env:
-                - name: PGPASSWORD
-                  valueFrom:
-                    secretKeyRef:
-                      name: postgres-superuser
-                      key: password
               resources:
                 requests:
                   cpu: 50m
@@ -122,6 +126,9 @@ spec:
                 - name: scripts
                   mountPath: /scripts
                   readOnly: true
+                - name: app
+                  mountPath: /etc/postgres-app
+                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
@@ -131,11 +138,15 @@ spec:
             - name: scripts
               configMap:
                 name: postgres-sauvegarde
+            - name: app
+              secret:
+                secretName: postgres-app
             - name: tmp
               emptyDir: {}
 ---
 # Refus par défaut des flux entrants dans data (19_network_policies.yml) : seul le pod de
-# sauvegarde du namespace data est ajouté aux clients de PostgreSQL.
+# sauvegarde du namespace data est ajouté aux clients de PostgreSQL. L'accès au cluster
+# asgard-pg est ouvert de la même façon dans asgard-pg-reseau.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -1,6 +1,6 @@
 # Procédure — Sauvegarde et restauration (lot 9)
 
-Décision : D-16. Playbooks : `26_sauvegardes.yml` (mise en place), `backup.yml` (sauvegarde complète rapatriée), `restore.yml` (restauration d'une base).
+Décisions : D-16, et D-19 pour PostgreSQL en deux instances. Playbooks : `26_sauvegardes.yml` (mise en place), `backup.yml` (sauvegarde complète rapatriée), `restore.yml` (restauration d'une base).
 
 ## Ce qui est sauvegardé
 
@@ -18,6 +18,10 @@ Ce qui n'est **pas** sauvegardé, car tout se reconstruit depuis git :
 - les volumes des nœuds eux-mêmes.
 
 Les secrets sont dans `ansible/group_vars/all/vault.yml`, chiffré dans git. La phrase de passe des archives y est aussi, sous `vault_sauvegarde_passphrase`. **Sans le mot de passe du vault, les archives sont illisibles** : il doit être conservé hors du poste (gestionnaire de mots de passe de l'équipe).
+
+La seconde instance de PostgreSQL (D-19) n'est **pas** une sauvegarde : elle recopie tout, y compris une suppression par erreur.
+
+La sauvegarde lit la base par l'adresse `postgres_hote` (`group_vars/all/platform.yml`), la même que les applications, avec le compte de chaque application. `restore.yml` et le test de restauration refusent de tourner si l'application n'utilise pas le cluster `asgard-pg`.
 
 ## Mise en place (une fois)
 
@@ -67,7 +71,7 @@ ansible-playbook restore.yml -e restauration_confirmee=oui -e restauration_base=
 Étapes :
 1. copie de l'archive sur Odin, déchiffrement, contrôle des empreintes. Une archive abîmée arrête tout **avant** de toucher la base ;
 2. arrêt de l'application (Émarge : `emarge-api` ; Keycloak : `keycloak`) : nombre de répliques à 0, après avoir noté le nombre d'origine ;
-3. `DROP DATABASE ... WITH (FORCE)`, puis `CREATE DATABASE ... OWNER ...` ;
+3. sur l'instance primaire d'`asgard-pg` : `DROP DATABASE ... WITH (FORCE)`, puis `CREATE DATABASE ... OWNER ...`. L'autre instance suit par la réplication ;
 4. `pg_restore --single-transaction --exit-on-error` : tout passe ou rien ;
 5. redémarrage de l'application, **même si une étape a échoué**, puis contrôle HTTP (Émarge : `/api/me` répond 401 ; Keycloak : document de découverte OIDC en 200) ;
 6. affichage du nombre de tables et de la durée.

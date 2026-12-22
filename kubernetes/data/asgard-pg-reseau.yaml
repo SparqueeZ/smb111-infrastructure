@@ -61,6 +61,14 @@ spec:
       ports:
         - port: 5432
           protocol: TCP
+    # Sauvegarde quotidienne (D-16).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-sauvegarde
+      ports:
+        - port: 5432
+          protocol: TCP
     # Copie des données depuis l'ancienne instance (ansible/migration-postgres.yml).
     - from:
         - podSelector:

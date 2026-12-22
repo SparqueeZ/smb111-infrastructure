@@ -8,9 +8,8 @@
 # restent figés, D-03), cordon et drain, redémarrage si le système le demande
 # (/var/run/reboot-required), attente du nœud Ready, uncordon, attente d'Émarge à 2/2.
 #
-# Le pod PostgreSQL n'est pas évacué : son volume local-path est attaché au nœud (D-05), il ne
-# pourrait pas démarrer ailleurs. Il reste en place pendant les mises à jour et ne s'arrête
-# que pendant le redémarrage de son nœud (limite décrite dans D-17).
+# PostgreSQL a une instance par worker (D-19) : avant l'évacuation d'un nœud, le rôle de primaire
+# passe sur l'autre. Pendant la maintenance d'un worker, il reste une seule instance.
 # Redémarrer Odin coupe l'API Kubernetes une à deux minutes (un seul control plane) ;
 # l'application, servie par les workers, continue de répondre.
 - name: Maintenance des workers, un à la fois

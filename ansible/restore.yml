@@ -10,14 +10,22 @@
 # Déroulé : contrôle de l'archive, arrêt de l'application (réplicas à 0), suppression et
 # recréation de la base, pg_restore, redémarrage avec le nombre de réplicas d'avant,
 # contrôle par Traefik. Durée affichée à la fin.
+# La base est restaurée sur l'instance primaire du cluster asgard-pg (D-19) ; la réplication
+# la recopie sur l'autre. Refus si l'application n'utilise pas asgard-pg.
 - name: Préparer la restauration
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
     restauration_bases:
-      emarge: {namespace: emarge, deployments: [emarge-api]}
-      keycloak: {namespace: identity, deployments: [keycloak]}
+      emarge:
+        namespace: emarge
+        deployments: [emarge-api]
+        adresse: [configmap/emarge-config, -o, "jsonpath={.data.PGHOST}"]
+      keycloak:
+        namespace: identity
+        deployments: [keycloak]
+        adresse: [deployment/keycloak, -o, 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="KC_DB_URL_HOST")].value}']
   tasks:
     - name: Exiger la confirmation
       ansible.builtin.assert:
@@ -69,6 +77,18 @@
     - name: Afficher ce qui va être restauré
       ansible.builtin.debug:
         msg: "Base {{ restauration_base }} depuis {{ restauration.restauration_fichier | basename }}"
+
+    - name: Lire l'adresse de la base utilisée par l'application
+      ansible.builtin.command:
+        argv: "{{ ['kubectl', '-n', restauration_ns, 'get'] + restauration.restauration_cible.adresse }}"
+      register: base_adresse
+      changed_when: false
+
+    - name: Refuser si l'application n'utilise pas asgard-pg
+      ansible.builtin.assert:
+        that: base_adresse.stdout is match('asgard-pg-rw\\.')
+        fail_msg: "L'application lit {{ base_adresse.stdout }}, pas asgard-pg : la restauration serait sans effet."
+        quiet: true
 
     - name: Restaurer
       block:
@@ -148,7 +168,16 @@
           loop: "{{ restauration.restauration_cible.deployments }}"
           changed_when: false
 
-        # Socket local du conteneur : connexion postgres sans mot de passe (pg_hba de l'image).
+        # Cherchée juste avant l'écriture : le primaire peut avoir changé depuis la sauvegarde.
+        - name: Trouver l'instance primaire
+          ansible.builtin.command:
+            argv: [kubectl, -n, data, get, pod, -l, "cnpg.io/cluster=asgard-pg,cnpg.io/instanceRole=primary", -o, "jsonpath={.items[*].metadata.name}"]
+          register: pg_primaire
+          changed_when: false
+          failed_when: pg_primaire.stdout.split() | length != 1
+
+        # Socket local du conteneur : connexion postgres sans mot de passe (compte système postgres).
+        # cnpg_metrics_exporter : compte de collecte des métriques de l'opérateur.
         # WITH (FORCE) coupe les connexions restantes (Jobs, sessions oubliées).
         - name: Supprimer et recréer la base {{ restauration_base }}
           ansible.builtin.command:
@@ -157,7 +186,7 @@
               - -n
               - data
               - exec
-              - postgres-0
+              - "{{ pg_primaire.stdout }}"
               - -c
               - postgres
               - --
@@ -174,13 +203,15 @@
               - "CREATE DATABASE {{ restauration_base }} OWNER {{ restauration_base }}"
               - -c
               - "REVOKE ALL ON DATABASE {{ restauration_base }} FROM PUBLIC"
+              - -c
+              - "GRANT CONNECT ON DATABASE {{ restauration_base }} TO cnpg_metrics_exporter"
           changed_when: true
 
         # L'archive est envoyée par l'entrée standard : rien n'est écrit dans le conteneur.
         - name: Restaurer la base depuis l'archive
           ansible.builtin.shell:
             cmd: >-
-              kubectl -n data exec -i postgres-0 -c postgres --
+              kubectl -n data exec -i {{ pg_primaire.stdout }} -c postgres --
               pg_restore -U postgres --dbname={{ restauration_base }} --exit-on-error --single-transaction
               < {{ restauration_travail }}/postgres/{{ restauration_base }}.dump
             executable: /bin/bash
@@ -188,7 +219,7 @@
 
         - name: Compter les tables restaurées
           ansible.builtin.command:
-            argv: [kubectl, -n, data, exec, postgres-0, -c, postgres, --, psql, -U, postgres, -d, "{{ restauration_base }}", -tAc,
+            argv: [kubectl, -n, data, exec, "{{ pg_primaire.stdout }}", -c, postgres, --, psql, -U, postgres, -d, "{{ restauration_base }}", -tAc,
                    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'"]
           register: tables_restaurees
           changed_when: false

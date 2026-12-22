@@ -64,7 +64,7 @@ spec:
             - name: KC_DB
               value: postgres
             - name: KC_DB_URL_HOST
-              value: postgres.data.svc.cluster.local
+              value: "{{ postgres_hote }}"
             - name: KC_DB_URL_DATABASE
               value: keycloak
             - name: KC_DB_USERNAME

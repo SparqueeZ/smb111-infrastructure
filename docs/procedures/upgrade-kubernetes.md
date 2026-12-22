@@ -73,7 +73,7 @@ kubectl get nodes                                        # odin-cp-01 en v1.37.4
 Pour chaque worker, depuis Odin :
 
 ```bash
-kubectl drain thor-wk-01 --ignore-daemonsets --delete-emptydir-data --pod-selector='app.kubernetes.io/name!=postgres'
+kubectl drain thor-wk-01 --ignore-daemonsets --delete-emptydir-data
 ```
 
 Sur le worker (`ssh -J ubuntu@10.0.50.31 ubuntu@10.35.10.11`, puis `sudo -i`) :
@@ -92,7 +92,7 @@ systemctl daemon-reload && systemctl restart kubelet
 
 Puis depuis Odin : `kubectl uncordon thor-wk-01`. Attendre qu'Émarge soit de nouveau à 2/2 (`kubectl -n emarge get deploy`) avant de passer à Tyr (10.35.10.12).
 
-PostgreSQL n'est pas évacué, puisque son volume est attaché à Thor (D-05). Il continue de tourner pendant la mise à jour : seul le redémarrage du kubelet le touche, et il ne l'arrête pas.
+PostgreSQL (D-19) : si le primaire est sur le worker, l'opérateur transfère son rôle à l'autre instance, puis le drain continue. Attendre aussi les deux instances (`kubectl -n data get cluster asgard-pg`) avant de passer à Tyr.
 
 ## 4. Aligner le dépôt
 
