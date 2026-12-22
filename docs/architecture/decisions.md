@@ -579,7 +579,8 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 **Avancement : Keycloak (22/12/2026).** Deux pods, un par worker, caches partagés en TLS (`vendor_cluster_size` = 2 sur chacun). Ouverture réseau `keycloak-entre-pods` (ports 7800 et 57800) dans `network-policies.yaml`.
 - Passage de un à deux pods sans coupure de service : une requête sans réponse sur 76, une par seconde.
 - Une session ouverte est reconnue à chaque fois (20 contrôles, requêtes réparties entre les deux pods).
-- **Pas encore testé** : la session après la perte brutale des pods (`14_keycloak.yml --tags demo-session`). Capture : [lot9-keycloak-deux-pods.txt](../captures/lot9-keycloak-deux-pods.txt).
+- Perte brutale des deux pods, l'un après l'autre (`14_keycloak.yml --tags demo-session`) : **la session ouverte est conservée**, et un formulaire de connexion affiché avant la suppression aboutit après. Capture : [lot9-keycloak-deux-pods.txt](../captures/lot9-keycloak-deux-pods.txt).
+- **Limite mesurée** : première suppression, aucune erreur. Seconde suppression, **46 s pendant lesquelles les connexions échouent** (erreur 500 après 5 s d'attente), alors que l'autre pod est en route. Le pod mort n'a pas fermé ses liens réseau : le survivant attend sa réponse pour enregistrer chaque code de connexion, jusqu'à le déclarer perdu. Un nœud coupé net devrait produire le même effet. Durée du même ordre que la détection d'un nœud perdu par Kubernetes (environ 40 s, D-15) : réglage par défaut conservé, à mesurer pendant la coupure de Thor.
 - Pour changer de version mineure de Keycloak, arrêter d'abord les deux pods : deux versions ne doivent pas se mélanger dans la même grappe.
 
 **À vérifier pendant la mise en œuvre.**

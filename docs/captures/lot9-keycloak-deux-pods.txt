@@ -23,3 +23,23 @@ Session ouverte, requêtes réparties entre les pods (14_keycloak.yml --tags dem
         keycloak-7db767f77f-tjctt'
     - 11:12:29 20 contrôles de session, 0 échec(s), élève connecté, aucun pod supprimé
 
+
+Perte brutale des deux pods, l'un après l'autre (14_keycloak.yml --tags demo-session, lancé par Baptiste)
+11:15:56 demo-formateur connecté ; formulaire de l'élève affiché ; pods : keycloak-7db767f77f-8mgq5 keycloak-7db767f77f-tjctt
+11:15:56 keycloak-7db767f77f-8mgq5 supprimé brutalement
+11:15:56 l'élève envoie le formulaire affiché avant la suppression : connecté
+11:16:23 deux pods prêts
+11:16:28 keycloak-7db767f77f-tjctt supprimé brutalement
+11:16:34 KO : TimeoutError
+11:16:43 KO : HTTPError 500
+11:16:50 KO : HTTPError 500
+11:16:56 KO : HTTPError 500
+11:17:03 KO : HTTPError 500
+11:17:10 KO : HTTPError 500
+11:18:07 deux pods prêts
+11:18:14 47 contrôles de session, 6 requête(s) perdue(s), pods du départ encore là : aucun
+Session conservée : OUI
+
+Journal du pod survivant (keycloak-7db767f77f-4tcp9), extraits
+11:16:36 ISPN000427: Timeout after 5 seconds waiting for acks (cache actionTokens : code de connexion)
+11:17:14 ISPN100001: Node keycloak-7db767f77f-tjctt-2588 left the cluster
