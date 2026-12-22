@@ -22,6 +22,8 @@ Projet SMB111 — Émarge. Chaque décision est datée, justifiée et reliée à
 | D-16 | Sauvegardes : pg_dump par CronJob, instantané etcd par timer, archive chiffrée rapatriée sur le poste | 12/12/2026 | adoptée |
 | D-17 | Maintenance et vérifications : un nœud à la fois, contrôle de l'état par playbook | 12/12/2026 | adoptée |
 | D-18 | Mise à l'échelle automatique de l'API Émarge (KEDA) | 12/12/2026 | adoptée |
+| D-19 | Haute disponibilité : le service survit à la perte d'un worker | 15/12/2026 | adoptée, à mettre en œuvre |
+| D-20 | Mímir : VM d'infrastructure hors du cluster (sauvegardes, veille de la supervision) | 15/12/2026 | adoptée, à mettre en œuvre |
 
 ## D-01 — Structure du projet Ansible
 
@@ -472,7 +474,7 @@ Soit environ 1 min 30 de service dégradé sur 7 min de maintenance, dont 51 s s
 **Limites.**
 - **Redémarrage de Thor = coupure** d'Émarge et de Keycloak pendant 1 à 2 min (PostgreSQL unique, D-05).
 - **Redémarrage d'Odin = API Kubernetes et DNS interne coupés** pendant 1 à 2 min (control plane unique, dnsmasq sur Odin). L'application reste servie, mais un poste qui doit résoudre le nom à ce moment-là échoue.
-- **Le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
+- *Corrigé par la mesure du 22/12/2026 (D-19) : le répartiteur écarte un worker muet après une dizaine de secondes.* Constat d'origine : **le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
 - Le playbook ne planifie rien : il est lancé à la main, en dehors des heures de cours.
 
 ## D-18 — Mise à l'échelle automatique de l'API Émarge (KEDA)
@@ -527,3 +529,82 @@ Aucun refus. Le 3e pod s'est placé sur tyr (2 + 1), les 3e et 4e sur tyr et tho
 - Le maximum de 4 pods est un choix pour la démonstration (2 par worker), pas le résultat d'un test de charge.
 - Prometheus indisponible : après 3 échecs, KEDA garde 2 pods (`fallback`). L'API reste servie, mais sans mise à l'échelle.
 - Les séances « Démo soutenance » restent dans la base d'Émarge. Elles sont effacées par `20_emarge_demo.yml`.
+
+## D-19 — Haute disponibilité : le service survit à la perte d'un worker
+
+*Signalé par Romain le 15/12/2026, réalisé par Baptiste. Remplace en partie D-05 (PostgreSQL unique) et D-09 (Keycloak à un réplica).*
+
+**Contexte.** La démonstration de haute disponibilité est imposée. Relevé du 15/12/2026 : Émarge (API et web) a 2 réplicas répartis, mais tout ce dont il dépend est seul, et presque tout est sur Thor :
+
+| Composant | État au 15/12 | Si Thor tombe |
+|---|---|---|
+| PostgreSQL | 1 instance, volume `local-path` sur Thor | base perdue jusqu'au retour de Thor : Émarge et Keycloak ne servent plus rien |
+| Keycloak | 1 réplica (`KC_CACHE=local`), sur Thor | plus aucune connexion |
+| Prometheus, Loki | 1 instance chacun, volumes sur Thor | Grafana vide |
+| Alertmanager | 1 réplica, sur Thor | l'alerte « nœud indisponible » ne part pas |
+
+Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de Thor la coupe jusqu'à son retour.
+
+**Objectif.** Thor ou Tyr s'arrête pendant une séance : les signatures et les connexions continuent après une courte bascule, l'alerte arrive sur Discord, Grafana reste lisible. Odin reste un point unique (control plane, DNS) : hors de cette décision, voir le bonus « cinq nœuds » (lot 11).
+
+**Décision.**
+
+1. **PostgreSQL : CloudNativePG**, opérateur 1.31.0 (10/12/2026 ; Kubernetes 1.35 à 1.37 pris en charge d'après ses notes de version), namespace `cnpg-system`. Cluster `asgard-pg` de **2 instances** dans `data`, une par worker (anti-affinité obligatoire), volumes `local-path`.
+   - Réplication en continu du primaire vers le réplica. Si le primaire disparaît, l'opérateur promeut le réplica et redirige le service `asgard-pg-rw` : Émarge et Keycloak s'y connectent (`PGHOST`, `KC_DB_URL_HOST`).
+   - Image **PostgreSQL 18** fixée (le défaut de CloudNativePG 1.31 est la 19) : même version majeure que les sauvegardes de D-16, pas de montée de version pendant la migration.
+   - Réplication synchrone en mode « préféré » (`dataDurability: preferred`) : une écriture attend le réplica quand il est là (pas de perte de données à la bascule), et n'attend plus quand il est absent (les écritures continuent sur un seul nœud).
+   - Migration : import des bases `emarge` et `keycloak` et des rôles depuis l'ancien StatefulSet (`bootstrap.initdb.import`, type `monolith`), après une sauvegarde `backup.yml` fraîche. Coupure d'Émarge et de Keycloak pendant la bascule, annoncée.
+   - Le CronJob `postgres-sauvegarde` (D-16) lit le service `asgard-pg-r` (n'importe quelle instance). NetworkPolicies de `data` : opérateur vers les instances, réplication entre instances, applications et sauvegarde vers le service.
+2. **Keycloak : 2 réplicas**, un par worker. Cache distribué (`KC_CACHE=ispn`, `KC_CACHE_STACK=jdbc-ping` écrit explicitement) : les pods se découvrent par la base, pas besoin de service de plus. Stratégie `RollingUpdate` à la place de `Recreate`. NetworkPolicy dans `identity` : les pods Keycloak entre eux, ports JGroups.
+3. **Supervision** : Prometheus et Alertmanager à **2 réplicas** chacun, un par worker, un volume par réplica de Prometheus. Les deux Prometheus collectent la même chose. Les deux Alertmanager forment une grappe et n'envoient qu'un message à Discord. Loki reste seul (journaux perdus pendant la panne, acceptée).
+4. **Démonstration** : couper Thor pendant que `27_keda.yml --tags demo-signatures` fait signer des élèves, et relever la chronologie (bascule de la base, connexions, alerte Discord). Si la VM Mímir est en place (D-20), sa veille couvre en plus la panne de toute la supervision.
+
+**Alternatives.**
+
+| Solution | Avis |
+|---|---|
+| Garder PostgreSQL seul, restaurer depuis la sauvegarde (D-16) | Écartée : perte jusqu'à 24 h de données et intervention manuelle ; ce n'est pas de la haute disponibilité |
+| Réplication PostgreSQL à la main (StatefulSet primaire + réplica) | Écartée : la bascule et la redirection du service seraient à écrire soi-même |
+| Stockage répliqué (Longhorn) sous le PostgreSQL actuel | Écartée : le pod doit encore redémarrer sur l'autre nœud (plusieurs minutes avec la détection de panne), et un composant lourd de plus pour 2 workers |
+| Patroni, Zalando operator | Écartées : CloudNativePG était déjà le choix du DAT (note de choix) et l'option gardée ouverte par D-05 |
+
+**Répartiteur de charge CloudStack (vérifié le 22/12/2026).** D-17 le croyait sans contrôle de santé. Ports 80 et 443 de Tyr bloqués pendant 2 minutes (paquets ignorés, comme une VM éteinte), 2 requêtes par seconde sur Émarge : 12 échecs sur 420, tous dans les 10 premières secondes, puis aucun jusqu'à la fin du blocage ni au retour de Tyr. Le répartiteur écarte donc seul un worker muet : rien à corriger. Capture : [lot9-repartiteur.txt](../captures/lot9-repartiteur.txt).
+
+**À vérifier pendant la mise en œuvre.**
+- La durée réelle de la bascule quand une VM s'arrête net : la détection passe par le nœud déclaré `NotReady`, puis la promotion du réplica.
+- La place sur le disque de Tyr : il portera en plus une instance PostgreSQL (10 Gi) et un Prometheus (10 Gi).
+
+**Limites.**
+- Odin reste un point unique : API Kubernetes et DNS interne (D-06, D-17).
+- Avec 2 workers, un worker en panne laisse un seul exemplaire de tout : une seconde panne coupe le service.
+- Les réplicas ne se recréent pas ailleurs (volumes locaux, un seul worker restant) : la redondance revient avec le nœud.
+
+## D-20 — Mímir : VM d'infrastructure hors du cluster
+
+**Contexte.** D-16 garde les sauvegardes dans le cluster (volume `data/mimir` sur un worker, instantanés etcd sur Odin) et les copie hors du cluster seulement quand `backup.yml` est lancé depuis un poste. Et rien ne surveille la supervision elle-même : si Prometheus et Alertmanager tombent, ou tout le cluster, personne n'est prévenu.
+
+**Décision.** Une 4e VM, **`mimir-infra-01`** (10.35.10.20), hors du cluster Kubernetes, dans le tier Asgard. 2 vCPU, 4 Go, disque système de 30 Go, **volume de données séparé** de 50 Go pour les sauvegardes, qui survit à la recréation de la VM. Créée par Terraform (rôle `infra` dans `var.nodes`), configurée par `ansible/28_mimir.yml`. Le nom reprend celui du volume de sauvegarde de D-16 : Mímir garde la mémoire.
+
+Quotas `smb-g3` du 15/12/2026, avant → après : VM 3 → 4 sur 8, vCPU 10 → 12 sur 24, RAM 20 → 24 Go sur 48, stockage 130 → 210 Go sur 500, volumes 3 → 5 sur 20. Pas d'IP publique (3 sur 3 utilisées) : accès SSH par rebond via Odin, comme Thor et Tyr. L'ACL Heimdall filtre les entrées et sorties du tier, pas les flux entre VM du tier : pas de règle à ajouter.
+
+**Rôle 1 — sauvegardes hors du cluster.** Chaque producteur **pousse** sa sauvegarde vers Mímir par SSH, avec une clé dédiée limitée à l'écriture dans son dossier (`rrsync -wo`) :
+- le CronJob `postgres-sauvegarde`, après son `pg_dump` (clé dans un Secret Kubernetes issu du vault) ;
+- le timer etcd d'Odin, après son instantané.
+
+Un compte qui ne peut qu'écrire ne peut pas effacer : un cluster compromis ne détruit pas les sauvegardes déjà sur Mímir. La rétention est appliquée par Mímir lui-même. `backup.yml` (archive chiffrée sur le poste) reste possible, en plus.
+
+**Rôle 2 — veille de la supervision.** Alertmanager envoie déjà en permanence l'alerte `Watchdog`, qui prouve que la chaîne d'alerte fonctionne. Il l'envoie aussi à un petit récepteur sur Mímir. Si Mímir ne reçoit rien pendant 5 minutes, il prévient Discord directement : « la supervision ne répond plus ». C'est le silence qui déclenche l'alerte.
+
+**Alternatives.**
+
+| Solution | Avis |
+|---|---|
+| Garder la copie manuelle vers le poste (D-16) | Écartée : dépend d'une personne et d'un poste allumés |
+| MinIO sur Mímir (stockage S3) | Écartée : édition communautaire archivée en 2026, plus de correctifs de sécurité |
+| Garage (stockage S3 léger) sur Mímir | Possible plus tard : permettrait la sauvegarde continue de CloudNativePG (archivage des WAL, retour à un instant précis). Un service de plus à exploiter pour le moment |
+| Mímir dans le cluster (pod) | Écartée : tombe avec le cluster, c'est justement ce qu'on veut surveiller |
+
+**Limites.**
+- Mímir est lui-même un point unique : s'il tombe, la veille et la cible des sauvegardes manquent (une alerte Prometheus le détecte, tant que le cluster va bien).
+- Mímir est dans le même lab et le même tier que le cluster : ce n'est pas une copie hors site.
+- La perte de données reste jusqu'à 24 h en cas de restauration (sauvegarde quotidienne) ; la réplication de D-19 couvre la panne d'un nœud, pas l'erreur humaine.
