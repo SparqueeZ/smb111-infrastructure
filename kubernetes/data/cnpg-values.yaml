@@ -1,0 +1,36 @@
+---
+# Opérateur CloudNativePG (chart cnpg/cloudnative-pg, version cnpg_chart_version),
+# namespace cnpg-system. Appliqué par ansible/13_cloudnativepg.yml. Décision D-19.
+#
+# Deux réplicas, un par worker : c'est l'opérateur qui promeut le réplica PostgreSQL quand un
+# nœud tombe. Seul, il pourrait se trouver sur le nœud perdu et retarder la bascule. Un seul
+# des deux travaille à la fois (élection de leader), l'autre prend le relais.
+replicaCount: 2
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+
+# Nœud perdu : replanification en 30 s, comme les autres pods sans état (D-15).
+tolerations:
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 30
+  - key: node.kubernetes.io/unreachable
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 30
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi

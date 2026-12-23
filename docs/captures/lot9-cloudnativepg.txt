@@ -1,0 +1,53 @@
+Lot 9 — CloudNativePG : cluster asgard-pg à côté de l'ancienne instance (D-19)
+22/12/2026, heures UTC. Les applications utilisent encore l'ancienne base.
+
+=== Copie d'essai (ansible/migration-postgres.yml)
+emarge : 9 tables, 576 lignes, 1 s
+emarge : nombres de lignes identiques
+keycloak : 101 tables, 2540 lignes, 1 s
+keycloak : nombres de lignes identiques
+
+=== Bascule : suppression brutale du pod primaire (kubectl delete --force --grace-period=0)
+Un pod écrit en continu par le service asgard-pg-rw. OK : écriture confirmée ; KO : refusée ou sans réponse.
+pod/test-bascule created
+pod/test-bascule condition met
+10:16:51 suppression brutale de asgard-pg-1
+pod "asgard-pg-1" force deleted from data namespace
+10:16:51 asgard-pg-1 1 Failing over
+10:17:12 asgard-pg-2 1 Waiting for the instances to become active
+10:17:22 asgard-pg-2 2 Cluster in healthy state
+ecritures confirmees 219 refusees 22 confirmees mais perdues []
+derniere OK avant 10:16:52.5 OK 55
+10:16:53.7 KO 56
+10:16:54.0 KO 57
+10:16:54.2 KO 58
+10:16:54.4 KO 59
+10:16:54.7 KO 60
+10:16:54.9 KO 61
+10:16:55.1 KO 62
+10:16:56.4 KO 63
+10:16:57.6 KO 64
+10:16:57.9 KO 65
+10:16:59.1 KO 66
+10:17:00.4 KO 67
+10:17:01.7 KO 68
+10:17:01.9 KO 69
+10:17:03.1 KO 70
+10:17:04.4 KO 71
+10:17:05.7 KO 72
+10:17:05.9 KO 73
+10:17:07.2 KO 74
+10:17:08.5 KO 75
+10:17:09.7 KO 76
+10:17:10.0 KO 77
+premiere OK apres 10:17:11.2 OK 78
+pod "test-bascule" deleted from data namespace
+NAME        AGE    INSTANCES   READY   STATUS                     PRIMARY
+asgard-pg   3m7s   2           2       Cluster in healthy state   asgard-pg-2
+NAME          READY   STATUS    RESTARTS   AGE     IP              NODE         NOMINATED NODE   READINESS GATES   INSTANCEROLE
+asgard-pg-1   1/1     Running   0          45s     10.244.82.127   tyr-wk-02    <none>           <none>            replica
+asgard-pg-2   1/1     Running   0          2m43s   10.244.24.254   thor-wk-01   <none>           <none>            primary
+asgard-pg-1|streaming|quorum
+emarge 200
+auth 302
+grafana 302

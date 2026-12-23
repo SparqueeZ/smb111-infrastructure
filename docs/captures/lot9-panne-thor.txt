@@ -1,0 +1,94 @@
+Lot 9 — Perte brutale de Thor pendant une séance (D-19), 23/12/2026, heures UTC
+Commande : scripts/mesurer-panne-noeud.py thor-wk-01
+Panne : VM thor-wk-01 arrêtée à la main dans CloudStack, puis redémarrée après le retour du service
+Avant la panne, Thor portait le primaire PostgreSQL (asgard-pg-2) et Grafana
+
+22:10:58  Mesure lancée. Primaire PostgreSQL : asgard-pg-2
+22:10:58  [signature] eleve01 : acceptée en 0.4 s, 1 essai(s)
+22:11:58  PANNE : thor-wk-01 ne répond plus au ping
+22:11:58  Page d'Émarge : échec (_ssl.c:984: The handshake operation timed out)
+22:11:58  Grafana : échec (The read operation timed out)
+22:11:57  API d'Émarge avec la base : échec (The read operation timed out)
+22:11:57  Nouvelle connexion Keycloak : échec (The read operation timed out)
+22:12:10  Page d'Émarge : rétabli
+22:12:11  Page d'Émarge : échec (The read operation timed out)
+22:12:15  Page d'Émarge : rétabli
+22:12:16  Page d'Émarge : échec (The read operation timed out)
+22:12:20  Page d'Émarge : rétabli
+22:12:25  [cluster] Keycloak, pods prêts : 2 → 1
+22:12:21  Page d'Émarge : échec (The read operation timed out)
+22:12:25  Page d'Émarge : rétabli
+22:12:28  [cluster] Émarge API, pods prêts : 2 → 1
+22:12:26  Page d'Émarge : échec (The read operation timed out)
+22:12:30  Page d'Émarge : rétabli
+22:12:31  Page d'Émarge : échec (The read operation timed out)
+22:12:35  Page d'Émarge : rétabli
+22:12:36  Page d'Émarge : échec (The read operation timed out)
+22:12:40  Page d'Émarge : rétabli
+22:12:43  [cluster] thor-wk-01 prêt : oui → non
+22:12:43  [cluster] PostgreSQL, instances prêtes : 2 → 1
+22:12:43  [cluster] Keycloak, pods prêts : 1 → 0
+22:12:43  [cluster] Émarge API, pods prêts : 1 → 0
+22:12:43  [cluster] Émarge web, pods prêts : 2 → 1
+22:12:43  [cluster] Grafana, pods prêts : 1 → 0
+22:12:43  [cluster] Prometheus, pods prêts : 2 → 1
+22:12:43  [cluster] Alertmanager, pods prêts : 2 → 1
+22:12:41  Page d'Émarge : échec (The read operation timed out)
+22:12:46  Page d'Émarge : rétabli
+22:13:02  [cluster] PostgreSQL, primaire : asgard-pg-2 → asgard-pg-1
+22:13:10  API d'Émarge avec la base : rétabli
+22:13:11  [signature] eleve03 : acceptée en 62.6 s, 31 essai(s)
+22:13:11  [signature] eleve02 : acceptée en 72.8 s, 29 essai(s)
+22:13:11  [signature] eleve07 : acceptée en 23.1 s, 22 essai(s)
+22:13:11  [signature] eleve04 : acceptée en 53.2 s, 26 essai(s)
+22:13:12  [signature] eleve08 : acceptée en 13.3 s, 13 essai(s)
+22:13:12  [signature] eleve05 : acceptée en 43.5 s, 27 essai(s)
+22:13:12  [signature] eleve06 : acceptée en 33.5 s, 27 essai(s)
+22:13:12  [signature] eleve09 : acceptée en 3.5 s, 4 essai(s)
+22:13:12  [cluster] Keycloak, pods prêts : 0 → 1
+22:13:12  [cluster] Émarge API, pods prêts : 0 → 1
+22:13:15  [cluster] Émarge API, pods prêts : 1 → 2
+22:13:19  [signature] eleve10 : acceptée en 0.3 s, 1 essai(s)
+22:13:19  Nouvelle connexion Keycloak : rétabli
+22:13:30  [cluster] Émarge API, pods prêts : 2 → 4
+22:13:31  Grafana : rétabli
+22:13:33  [cluster] Grafana, pods prêts : 0 → 1
+22:14:40  [alerte] AsgardNoeudIndisponible active
+22:14:40  [alerte] Discord : 1 message(s) envoyé(s) ; actives : AsgardEmargeRepliquesInsuffisantes, AsgardNoeudIndisponible
+22:14:59  Service rétabli sans le nœud, alerte reçue
+22:15:11  [alerte] Discord : 1 message(s) envoyé(s) ; actives : AsgardEmargeRepliquesInsuffisantes, AsgardNoeudIndisponible
+22:15:53  [cluster] thor-wk-01 prêt : non → oui
+22:15:53  [cluster] Émarge API, pods prêts : 4 → 3
+22:16:07  [alerte] AsgardNoeudIndisponible terminée
+22:16:31  [cluster] Émarge web, pods prêts : 1 → 2
+22:16:31  [cluster] Alertmanager, pods prêts : 1 → 2
+22:16:38  [cluster] Prometheus, pods prêts : 1 → 2
+22:16:49  [cluster] Émarge API, pods prêts : 3 → 2
+22:16:52  [cluster] Keycloak, pods prêts : 1 → 2
+22:16:59  [cluster] PostgreSQL, instances prêtes : 1 → 2
+22:17:01  Cluster complet : tout est de nouveau en double
+
+BILAN — thor-wk-01, début 22:11:58 UTC
+
+Page d'Émarge                      293 essais,  10 échecs, entre 22:11:58 et 22:12:46 (48 s) ; plus longue coupure continue 12 s
+API d'Émarge avec la base          283 essais,  32 échecs, entre 22:12:06 et 22:13:10 (64 s) ; plus longue coupure continue 64 s
+Nouvelle connexion Keycloak        279 essais,  36 échecs, entre 22:12:07 et 22:13:19 (72 s) ; plus longue coupure continue 72 s
+Grafana                            150 essais,  34 échecs, entre 22:11:58 et 22:13:31 (93 s) ; plus longue coupure continue 93 s
+
+Signatures : 10 sur 10 acceptées ; dans la base : 10
+  eleve01 : acceptée en 0.4 s (1 essai(s))
+  eleve02 : acceptée en 72.8 s (29 essai(s))
+  eleve03 : acceptée en 62.6 s (31 essai(s))
+  eleve04 : acceptée en 53.2 s (26 essai(s))
+  eleve05 : acceptée en 43.5 s (27 essai(s))
+  eleve06 : acceptée en 33.5 s (27 essai(s))
+  eleve07 : acceptée en 23.1 s (22 essai(s))
+  eleve08 : acceptée en 13.3 s (13 essai(s))
+  eleve09 : acceptée en 3.5 s (4 essai(s))
+  eleve10 : acceptée en 0.3 s (1 essai(s))
+
+Signature acceptée puis perdue : aucune
+
+État relevé à 22:18 UTC, après le retour de Thor
+  Nœuds : 3 sur 3 prêts ; PostgreSQL : 2 instances sur 2, primaire asgard-pg-1 (Tyr) ; aucun pod en erreur
+  À rééquilibrer : les 2 pods emarge-api et les 2 pods de l'opérateur CloudNativePG sont sur Tyr

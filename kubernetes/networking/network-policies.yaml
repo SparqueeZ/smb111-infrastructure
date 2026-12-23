@@ -205,6 +205,30 @@ spec:
         - port: 8080
           protocol: TCP
 ---
+# Les deux pods Keycloak entre eux : caches partagés (7800) et détection de panne (57800), D-19.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-entre-pods
+  namespace: identity
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 7800
+          protocol: TCP
+        - port: 57800
+          protocol: TCP
+---
 # --- data : PostgreSQL pour les seuls pods applicatifs qui en ont besoin ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

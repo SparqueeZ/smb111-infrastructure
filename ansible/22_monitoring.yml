@@ -109,16 +109,16 @@
   environment:
     KUBECONFIG: /etc/kubernetes/admin.conf
   vars:
-    prometheus_pod: prometheus-kps-prometheus-0
     # Pod éphémère de contrôle. L'image Prometheus n'a ni shell ni wget, et l'API server ne
     # joint pas le namespace (refus entrant par défaut) : la requête part d'un pod du namespace
     # monitoring, autorisé par depuis-monitoring. Image busybox déjà épinglée au lot 5.
     controle_pod: controle-cibles
     controle_image: "{{ local_path_helper_image }}"
   tasks:
-    - name: Attendre Prometheus
+    - name: Attendre les deux Prometheus et les deux Alertmanager
       ansible.builtin.command:
-        argv: [kubectl, -n, monitoring, wait, --for=condition=Ready, "pod/{{ prometheus_pod }}", --timeout=300s]
+        argv: [kubectl, -n, monitoring, wait, "--for=jsonpath={.status.availableReplicas}=2", "{{ item }}", --timeout=300s]
+      loop: [prometheus/kps-prometheus, alertmanager/kps-alertmanager]
       changed_when: false
 
     # Les premières collectes prennent jusqu'à un intervalle (30 s) : on attend qu'aucune cible
@@ -269,7 +269,7 @@
           set -o pipefail;
           kubectl -n monitoring delete pod {{ controle_pod }} --ignore-not-found --wait >/dev/null &&
           kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
-          -- wget -qO- http://kps-alertmanager:9093/metrics >/dev/null &&
+          -- sh -c 'for i in 0 1; do wget -T 3 -qO- http://alertmanager-kps-alertmanager-$i.alertmanager-operated:9093/metrics; done; true' >/dev/null &&
           kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
           --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
           kubectl -n monitoring logs {{ controle_pod }}
@@ -278,6 +278,7 @@
       register: discord_avant
       changed_when: false
 
+    # Aux deux instances, comme le fait Prometheus : un seul message doit partir.
     - name: Envoyer l'alerte de test à Alertmanager
       ansible.builtin.shell:
         cmd: >-
@@ -287,8 +288,9 @@
           | sed -e "s/__DEBUT__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/"
           -e "s/__FIN__/$(date -u -d '+2 minutes' +%Y-%m-%dT%H:%M:%SZ)/") &&
           kubectl -n monitoring run {{ controle_pod }} --restart=Never --image={{ controle_image }}
-          -- wget -qO- --header 'Content-Type: application/json'
-          --post-data "$alerte" http://kps-alertmanager:9093/api/v2/alerts >/dev/null &&
+          -- sh -c 'for i in 0 1; do wget -T 5 -qO- --header "Content-Type: application/json"
+          --post-data "$1" http://alertmanager-kps-alertmanager-$i.alertmanager-operated:9093/api/v2/alerts; done'
+          sh "$alerte" >/dev/null &&
           kubectl -n monitoring wait pod/{{ controle_pod }} --timeout=120s
           --for=jsonpath='{.status.phase}'=Succeeded
         executable: /bin/bash
@@ -317,7 +319,7 @@
           - envois_apres | float > envois_avant | float
           - echecs_apres | float == echecs_avant | float
         fail_msg: >-
-          Échec d'envoi vers Discord : voir kubectl -n monitoring logs alertmanager-kps-alertmanager-0
+          Échec d'envoi vers Discord : voir kubectl -n monitoring logs -l app.kubernetes.io/name=alertmanager
           (URL du webhook, sortie HTTPS par Heimdall).
         success_msg: "Envoi réussi : {{ envois_avant }} -> {{ envois_apres }} notification(s) Discord, aucun échec."
       vars:

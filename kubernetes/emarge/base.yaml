@@ -19,8 +19,8 @@ data:
   OIDC_ISSUER: "{{ k8s_oidc_issuer }}"
   OIDC_AUDIENCE: emarge
   OIDC_CLIENT_ID: emarge
-  # Base emarge du PostgreSQL de D-05 (compte et base créés par 13_postgres.yml).
-  PGHOST: postgres.data.svc.cluster.local
+  # Base emarge : même adresse que Keycloak et la sauvegarde (platform.yml, D-19).
+  PGHOST: "{{ postgres_hote }}"
   PGPORT: "5432"
   PGDATABASE: emarge
   APP_TIMEZONE: Europe/Paris

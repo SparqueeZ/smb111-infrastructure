@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1080" width="1500" height="1080" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Asgard — schéma réseau</title>
+  <style>
+    .t { font-size: 13px; fill: #1e293b; }
+    .s { font-size: 12px; fill: #475569; }
+    .b { font-size: 14px; font-weight: 600; fill: #0f172a; }
+    .h { font-size: 15px; font-weight: 700; fill: #0f172a; }
+    .in { stroke: #2563eb; stroke-width: 2; fill: none; }
+    .out { stroke: #d97706; stroke-width: 2; fill: none; }
+    .int { stroke: #64748b; stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+    .new { stroke: #7c3aed; stroke-width: 2; fill: none; stroke-dasharray: 7 4; }
+    .lin { font-size: 12px; fill: #1d4ed8; }
+    .lout { font-size: 12px; fill: #b45309; }
+    .lnew { font-size: 12px; fill: #6d28d9; }
+  </style>
+  <defs>
+    <marker id="ain" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="aout" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d97706"/></marker>
+    <marker id="aint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+    <marker id="anew" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker>
+  </defs>
+
+  <rect x="0" y="0" width="1500" height="1080" fill="#ffffff"/>
+  <text x="30" y="42" font-size="24" font-weight="700" fill="#0f172a">Asgard — schéma réseau</text>
+  <text x="30" y="66" class="s">Projet SMB111 · CloudStack smb-g3 · état au 15/12/2026. En pointillés violets : évolutions décidées (D-19, D-20), pas encore en place.</text>
+
+  <!-- Colonne de gauche : hors du lab -->
+  <rect x="30" y="120" width="240" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="44" y="146" class="b">Postes de l'équipe et du jury</text>
+  <text x="44" y="168" class="t">VPN NetBird</text>
+  <text x="44" y="188" class="t">100.64.0.0/10</text>
+
+  <rect x="30" y="230" width="240" height="70" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="44" y="256" class="b">Réseau de l'école</text>
+  <text x="44" y="278" class="t">10.0.40.0/23 (soutenance)</text>
+
+  <rect x="30" y="340" width="240" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="44" y="366" class="b">API CloudStack</text>
+  <text x="44" y="388" class="t">10.1.51.2:8443</text>
+  <text x="44" y="408" class="s">Terraform, depuis le poste seulement</text>
+  <path d="M30,190 H16 V382 H30" class="int" marker-end="url(#aint)"/>
+
+  <rect x="30" y="640" width="240" height="104" rx="8" fill="#fffbeb" stroke="#d97706"/>
+  <text x="44" y="666" class="b">Internet</text>
+  <text x="44" y="688" class="t">dépôts apt, registres d'images</text>
+  <text x="44" y="708" class="t">NTP</text>
+  <text x="44" y="728" class="t">Discord (alertes, webhook)</text>
+
+  <rect x="30" y="780" width="240" height="64" rx="8" fill="#fffbeb" stroke="#d97706"/>
+  <text x="44" y="806" class="b">DNS du lab</text>
+  <text x="44" y="828" class="t">10.0.50.1 (53 udp, tcp)</text>
+
+  <!-- Lab CloudStack -->
+  <rect x="300" y="96" width="1180" height="864" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="318" y="120" class="h">Lab CloudStack ESNA · zone Lab-ESNA · CloudStack 4.22, KVM</text>
+
+  <!-- IP publiques -->
+  <rect x="330" y="140" width="230" height="116" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="344" y="164" class="b">IP d'administration</text>
+  <text x="344" y="184" class="t">10.0.50.31 · redirections</text>
+  <text x="344" y="204" class="t">22/tcp → Odin (VPN, école)</text>
+  <text x="344" y="222" class="t">6443/tcp → Odin (VPN)</text>
+  <text x="344" y="240" class="t">53/udp → Odin (VPN)</text>
+
+  <rect x="330" y="276" width="230" height="96" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+  <text x="344" y="300" class="b">IP applicative</text>
+  <text x="344" y="320" class="t">10.0.50.33 · load balancer</text>
+  <text x="344" y="340" class="t">80, 443/tcp → Thor, Tyr</text>
+  <text x="344" y="358" class="t">(VPN, école)</text>
+
+  <rect x="330" y="660" width="230" height="76" rx="8" fill="#fffbeb" stroke="#d97706"/>
+  <text x="344" y="684" class="b">IP Source NAT</text>
+  <text x="344" y="704" class="t">10.0.50.26</text>
+  <text x="344" y="722" class="t">sortie Internet des VM</text>
+
+  <text x="330" y="420" class="s">3 IP publiques sur 3 utilisées :</text>
+  <text x="330" y="438" class="s">Mímir n'a pas d'IP publique.</text>
+
+  <!-- Entrées depuis les postes -->
+  <path d="M270,150 H330" class="in" marker-end="url(#ain)"/>
+  <path d="M270,176 H300 V300 H330" class="in" marker-end="url(#ain)"/>
+  <path d="M270,256 H285 V196 H330" class="in" marker-end="url(#ain)"/>
+  <path d="M270,276 H292 V330 H330" class="in" marker-end="url(#ain)"/>
+
+  <!-- Bifrost -->
+  <rect x="600" y="140" width="150" height="660" rx="8" fill="#f1f5f9" stroke="#475569"/>
+  <text x="614" y="166" class="b">Bifrost</text>
+  <text x="614" y="186" class="t">routeur virtuel</text>
+  <text x="614" y="204" class="t">du VPC</text>
+  <text x="614" y="224" class="t">10.35.10.1</text>
+  <rect x="612" y="420" width="126" height="132" rx="6" fill="#fef2f2" stroke="#b91c1c"/>
+  <text x="622" y="444" class="b" fill="#991b1b">ACL Heimdall</text>
+  <text x="622" y="464" class="s">entrées : VPN,</text>
+  <text x="622" y="480" class="s">école, ports listés</text>
+  <text x="622" y="500" class="s">sorties : 80, 443,</text>
+  <text x="622" y="516" class="s">123, DNS du lab</text>
+  <text x="622" y="538" class="s">le reste : refusé</text>
+
+  <path d="M560,198 H600" class="in" marker-end="url(#ain)"/>
+  <path d="M560,324 H600" class="in" marker-end="url(#ain)"/>
+
+  <!-- VPC et tier -->
+  <rect x="790" y="140" width="670" height="800" rx="10" fill="#eef2f7" stroke="#94a3b8"/>
+  <text x="806" y="164" class="b">VPC vpc-smb-g3 · 10.35.0.0/16</text>
+  <rect x="806" y="176" width="638" height="748" rx="10" fill="#ffffff" stroke="#64748b"/>
+  <text x="822" y="200" class="b">Tier Asgard · 10.35.10.0/24 · MTU 1450</text>
+
+  <!-- Cluster -->
+  <rect x="822" y="246" width="606" height="400" rx="10" fill="#f0f9ff" stroke="#38bdf8"/>
+  <text x="836" y="632" class="b">Cluster Kubernetes 1.37 (kubeadm)</text>
+
+  <rect x="838" y="262" width="180" height="170" rx="8" fill="#ffffff" stroke="#334155"/>
+  <text x="852" y="286" class="b">odin-cp-01</text>
+  <text x="852" y="306" class="t">10.35.10.10</text>
+  <text x="852" y="324" class="s">2 vCPU · 4 Go · 30 Go</text>
+  <text x="852" y="346" class="t">control plane, etcd</text>
+  <text x="852" y="366" class="t">dnsmasq</text>
+  <text x="852" y="384" class="s">zone asgard.internal</text>
+  <text x="852" y="406" class="t">rebond SSH</text>
+
+  <rect x="1034" y="262" width="180" height="170" rx="8" fill="#ffffff" stroke="#334155"/>
+  <text x="1048" y="286" class="b">thor-wk-01</text>
+  <text x="1048" y="306" class="t">10.35.10.11</text>
+  <text x="1048" y="324" class="s">4 vCPU · 8 Go · 50 Go</text>
+  <text x="1048" y="346" class="t">worker</text>
+  <text x="1048" y="366" class="t">Traefik, ports hôtes</text>
+  <text x="1048" y="384" class="s">80 et 443</text>
+
+  <rect x="1230" y="262" width="180" height="170" rx="8" fill="#ffffff" stroke="#334155"/>
+  <text x="1244" y="286" class="b">tyr-wk-02</text>
+  <text x="1244" y="306" class="t">10.35.10.12</text>
+  <text x="1244" y="324" class="s">4 vCPU · 8 Go · 50 Go</text>
+  <text x="1244" y="346" class="t">worker</text>
+  <text x="1244" y="366" class="t">Traefik, ports hôtes</text>
+  <text x="1244" y="384" class="s">80 et 443</text>
+
+  <rect x="838" y="452" width="572" height="68" rx="6" fill="#e0f2fe" stroke="#0284c7"/>
+  <text x="852" y="476" class="b">Réseau des pods · 10.244.0.0/16</text>
+  <text x="852" y="498" class="t">Calico, encapsulation VXLAN (UDP 4789) entre nœuds, MTU des pods 1400, BGP désactivé</text>
+
+  <rect x="838" y="532" width="572" height="68" rx="6" fill="#e0f2fe" stroke="#0284c7"/>
+  <text x="852" y="556" class="b">Réseau des services · 10.96.0.0/12</text>
+  <text x="852" y="578" class="t">kube-proxy · API dans le cluster 10.96.0.1 · CoreDNS 10.96.0.10</text>
+
+  <!-- Entrées vers les nœuds -->
+  <path d="M750,236 H1320 V262" class="in" marker-end="url(#ain)"/>
+  <path d="M1124,236 V262" class="in" marker-end="url(#ain)"/>
+  <text x="1010" y="229" class="lin">80, 443 → Traefik (répartis)</text>
+  <text x="614" y="262" class="lin">→ Thor, Tyr :</text>
+  <text x="614" y="280" class="lin">80, 443</text>
+  <path d="M750,346 H838" class="in" marker-end="url(#ain)"/>
+  <text x="614" y="318" class="lin">→ Odin :</text>
+  <text x="614" y="336" class="lin">22, 6443, 53/udp</text>
+
+  <!-- Mímir -->
+  <rect x="1090" y="688" width="320" height="200" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-dasharray="7 4" stroke-width="2"/>
+  <text x="1104" y="712" class="b">mimir-infra-01 (D-20)</text>
+  <text x="1104" y="732" class="t">10.35.10.20 · hors du cluster</text>
+  <text x="1104" y="750" class="s">2 vCPU · 4 Go · 30 Go + volume de 50 Go</text>
+  <text x="1104" y="774" class="t">reçoit les sauvegardes par SSH</text>
+  <text x="1104" y="792" class="s">(rrsync, écriture seule)</text>
+  <text x="1104" y="814" class="t">veille de l'alerte Watchdog,</text>
+  <text x="1104" y="832" class="t">prévient Discord si elle se tait</text>
+  <text x="1104" y="856" class="s">accès SSH par rebond via Odin</text>
+  <text x="1104" y="874" class="s">pas d'IP publique</text>
+
+  <path d="M928,646 V760 H1090" class="new" marker-end="url(#anew)"/>
+  <text x="936" y="752" class="lnew">instantanés etcd (Odin)</text>
+  <path d="M1250,646 V688" class="new" marker-end="url(#anew)"/>
+  <text x="1258" y="672" class="lnew">pg_dump, Watchdog</text>
+
+  <!-- Notes internes -->
+  <text x="822" y="808" class="s">Flux entre VM du tier : non filtrés par l'ACL</text>
+  <text x="822" y="826" class="s">(VXLAN, kubelet, etcd, rebond SSH,</text>
+  <text x="822" y="844" class="s">sauvegardes vers Mímir).</text>
+  <text x="822" y="868" class="s">Cloisonnement dans le cluster :</text>
+  <text x="822" y="886" class="s">NetworkPolicies (matrice des flux).</text>
+
+  <!-- Sorties -->
+  <path d="M806,904 H770 V780 H750" class="out" marker-end="url(#aout)"/>
+  <text x="640" y="830" class="lout">sorties des VM</text>
+  <path d="M600,698 H560" class="out" marker-end="url(#aout)"/>
+  <path d="M330,692 H270" class="out" marker-end="url(#aout)"/>
+  <path d="M330,724 H300 V812 H270" class="out" marker-end="url(#aout)"/>
+
+  <!-- Légende -->
+  <rect x="30" y="976" width="1450" height="88" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="46" y="1000" class="b">Légende</text>
+  <path d="M46,1024 H96" class="in" marker-end="url(#ain)"/><text x="104" y="1028" class="t">flux entrant autorisé (ports ouverts)</text>
+  <path d="M370,1024 H420" class="out" marker-end="url(#aout)"/><text x="428" y="1028" class="t">flux sortant autorisé</text>
+  <path d="M620,1024 H670" class="int" marker-end="url(#aint)"/><text x="678" y="1028" class="t">accès d'administration hors du VPC</text>
+  <path d="M940,1024 H990" class="new" marker-end="url(#anew)"/><text x="998" y="1028" class="t">prévu (D-19, D-20), pas encore en place</text>
+  <rect x="46" y="1040" width="14" height="14" fill="#eff6ff" stroke="#2563eb"/><text x="66" y="1052" class="s">adresse publique</text>
+  <rect x="200" y="1040" width="14" height="14" fill="#fef2f2" stroke="#b91c1c"/><text x="220" y="1052" class="s">filtrage (ACL du routeur)</text>
+  <rect x="400" y="1040" width="14" height="14" fill="#e0f2fe" stroke="#0284c7"/><text x="420" y="1052" class="s">réseau virtuel du cluster</text>
+  <rect x="600" y="1040" width="14" height="14" fill="#ffffff" stroke="#334155"/><text x="620" y="1052" class="s">VM (offre lab-libre, Ubuntu 24.04)</text>
+  <text x="900" y="1052" class="s">Source : docs/architecture/architecture-cible.md, terraform/environments/production</text>
+</svg>

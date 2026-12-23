@@ -1,0 +1,87 @@
+---
+# Lot 9 — PostgreSQL en deux instances avec CloudNativePG (décision D-19).
+#   ansible-playbook 13_cloudnativepg.yml               opérateur, cluster asgard-pg, contrôles
+#   ansible-playbook 13_cloudnativepg.yml --tags check  contrôles seulement
+# Prérequis : 12_secrets.yml (Secrets asgard-pg-*).
+# Copie des données de l'ancienne instance : migration-postgres.yml.
+- name: CloudNativePG
+  hosts: control_plane
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ k8s_python_venv }}/bin/python"
+    cnpg_manifests: "{{ playbook_dir }}/../kubernetes/data"
+  module_defaults:
+    kubernetes.core.helm:
+      kubeconfig: /etc/kubernetes/admin.conf
+      binary_path: /usr/local/bin/helm
+    kubernetes.core.k8s:
+      kubeconfig: /etc/kubernetes/admin.conf
+    kubernetes.core.k8s_info:
+      kubeconfig: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Déployer l'opérateur
+      kubernetes.core.helm:
+        name: cnpg
+        chart_ref: cloudnative-pg
+        chart_repo_url: https://cloudnative-pg.github.io/charts
+        chart_version: "{{ cnpg_chart_version }}"
+        release_namespace: cnpg-system
+        create_namespace: true
+        values: "{{ lookup('ansible.builtin.file', cnpg_manifests ~ '/cnpg-values.yaml') | from_yaml }}"
+        wait: true
+        timeout: 5m
+      tags: [operateur]
+
+    - name: Ouvrir les flux vers le cluster
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', cnpg_manifests ~ '/asgard-pg-reseau.yaml') | from_yaml_all | list }}"
+      tags: [cluster]
+
+    - name: Déployer le cluster et les bases
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', cnpg_manifests ~ '/asgard-pg.yaml') | from_yaml_all | list }}"
+      tags: [cluster]
+
+    - name: Attendre que les deux instances soient prêtes
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Cluster
+        name: asgard-pg
+        namespace: data
+      register: cnpg_cluster
+      until: (cnpg_cluster.resources | first).status.readyInstances | default(0) == 2
+      retries: 60
+      delay: 5
+      tags: [cluster, check]
+
+    - name: Attendre que les bases soient en place
+      kubernetes.core.k8s_info:
+        api_version: postgresql.cnpg.io/v1
+        kind: Database
+        namespace: data
+      register: cnpg_bases
+      until: >-
+        cnpg_bases.resources | length == 2 and
+        cnpg_bases.resources | map(attribute='status.applied', default=false) | min
+      retries: 24
+      delay: 5
+      tags: [cluster, check]
+
+    - name: Lire les pods du cluster
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: data
+        label_selectors: [cnpg.io/cluster=asgard-pg, cnpg.io/podRole=instance]
+      register: cnpg_pods
+      tags: [check]
+
+    - name: Vérifier une instance par worker
+      ansible.builtin.assert:
+        that:
+          - cnpg_pods.resources | length == 2
+          - cnpg_pods.resources | map(attribute='spec.nodeName') | unique | length == 2
+        fail_msg: Les deux instances ne sont pas sur deux workers différents.
+        success_msg: Primaire {{ (cnpg_cluster.resources | first).status.currentPrimary }}, une instance par worker.
+      tags: [check]

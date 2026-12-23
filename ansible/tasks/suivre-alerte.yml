@@ -42,11 +42,11 @@
       kubectl -n monitoring delete pod controle-panne --ignore-not-found --wait >/dev/null &&
       kubectl -n monitoring run controle-panne --restart=Never --image={{ local_path_helper_image }}
       --overrides='{{ controle_sur_odin | to_json }}'
-      -- wget -qO- http://kps-alertmanager:9093/metrics >/dev/null &&
+      -- sh -c 'for i in 0 1; do wget -T 3 -qO- http://alertmanager-kps-alertmanager-$i.alertmanager-operated:9093/metrics; done; true' >/dev/null &&
       kubectl -n monitoring wait pod/controle-panne --timeout=120s
       --for=jsonpath='{.status.phase}'=Succeeded >/dev/null &&
       kubectl -n monitoring logs controle-panne
-      | grep '^alertmanager_notifications_total{integration="discord"}' | awk '{print $2}' &&
+      | grep '^alertmanager_notifications_total{integration="discord"}' | awk '{s += $2} END {print s + 0}' &&
       date -u +%T
     executable: /bin/bash
   register: suivi_discord

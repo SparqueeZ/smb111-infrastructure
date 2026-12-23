@@ -1,0 +1,52 @@
+Lot 9 — bascule d'Émarge et de Keycloak vers asgard-pg (D-19), 22/12/2026, heures UTC
+
+10:47:09  KEDA en pause, emarge-api et keycloak arrêtés
+10:47:13  plus aucun client sur l'ancienne base, copie finale (migration-postgres.yml -e migration_stricte=true)
+    - 'emarge : 9 tables, 576 lignes, 1 s'
+    - 'emarge : nombres de lignes identiques'
+    - 'keycloak : 101 tables, 2540 lignes, 2 s'
+    - 'keycloak : nombres de lignes identiques'
+10:47:29  postgres_hote = asgard-pg-rw.data.svc.cluster.local, puis 14, 18 et 26
+10:48:01  les trois playbooks terminés, 0 échec ; KEDA repris
+
+Sonde toutes les 2 s : heure, code HTTP Émarge /api/me (401 = l'API répond), code Keycloak (200 attendu)
+10:47:09 401 200
+10:47:11 000 503
+10:47:17 503 503
+10:47:19 503 503
+10:47:22 503 503
+10:47:24 503 503
+10:47:26 503 503
+10:47:29 503 503
+10:47:31 503 503
+10:47:33 503 503
+10:47:37 503 503
+10:47:39 401 503
+10:47:42 401 503
+10:47:44 401 503
+10:47:46 401 503
+10:47:48 401 503
+10:47:50 401 503
+10:47:53 401 503
+10:47:55 401 503
+10:47:57 401 200
+10:47:59 401 200
+10:48:02 401 200
+10:48:04 401 200
+10:48:06 401 200
+
+Contrôle après bascule (verify.yml, 15 contrôles)
+localhost                  : ok=10   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+odin-cp-01                 : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+Démonstration des signatures (27_keda.yml --tags demo-signatures)
+TASK [Chronologie (UTC)] *******************************************************
+ok: [odin-cp-01] => 
+    msg:
+    - 10:49:29 5 signatures
+    - 10:49:59 3 pods prêts
+
+Émargements en base après la démonstration
+asgard-pg-2 (primaire)   424
+asgard-pg-1 (réplique)   424
+postgres-0  (ancienne)   416, inchangée

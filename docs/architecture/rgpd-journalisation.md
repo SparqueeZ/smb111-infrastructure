@@ -28,7 +28,7 @@ Base légale envisagée : **exécution d'une mission d'intérêt public, ou obli
 | Instantanés etcd (Odin) | état du cluster, dont les Secrets Kubernetes | dossier root, droits 600. **Non chiffrés** | 7 jours |
 | Archives rapatriées (`~/sauvegardes-asgard/`) | les deux | **chiffrées** (gpg, AES-256), phrase de passe dans le vault, fichiers en 600 | 14 archives |
 
-Ces durées sont alignées sur la rétention des journaux : au-delà de 14 jours, une donnée effacée de la base ne survit dans aucune copie.
+Dans le cluster, une donnée effacée de la base disparaît des sauvegardes après 7 jours environ. Pour les archives rapatriées, la limite est un **nombre** (les 14 dernières sur chaque poste), pas une durée : elles sont lancées à la main, et une donnée effacée y reste tant que 14 archives plus récentes ne l'ont pas remplacée. Avec une archive par semaine, cela représente environ 14 semaines.
 
 ## Mesures
 
@@ -45,4 +45,4 @@ Ces durées sont alignées sur la rétention des journaux : au-delà de 14 jours
 - **Grafana ouvert en lecture à tout compte du realm** : un formateur ou un apprenant qui se connecterait à Grafana verrait les tableaux de bord (rôle `Viewer`). Restreindre la connexion au seul groupe `k8s-admins` (`allowed_groups`) est une amélioration à prévoir.
 - **Discord** : service hors UE. Les messages ne contiennent pas de donnée personnelle, mais le canal n'est pas adapté à un service en production.
 - **Durée de conservation des émargements** eux-mêmes : à fixer par l'établissement selon ses obligations envers les financeurs. Elle n'est pas appliquée par l'infrastructure.
-- **Droits des personnes** (accès, rectification) : passent par l'application et par l'établissement. Une rectification n'atteint les sauvegardes qu'à leur expiration, au plus 14 jours.
+- **Droits des personnes** (accès, rectification) : passent par l'application et par l'établissement. Une rectification ou un effacement n'atteint les copies qu'à leur remplacement : 7 jours environ dans le cluster, sans durée maximale garantie pour les archives rapatriées. Supprimer aussi les archives au-delà d'un âge fixé est une amélioration à prévoir.

@@ -1,0 +1,79 @@
+---
+# Flux entrants du cluster PostgreSQL asgard-pg (D-19). Le namespace data refuse tout par
+# défaut (kubernetes/networking/network-policies.yaml) ; monitoring y est déjà autorisé.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vers-asgard-pg
+  namespace: data
+  labels:
+    app.kubernetes.io/part-of: asgard
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: asgard-pg
+  policyTypes: [Ingress]
+  ingress:
+    # Opérateur : état des instances (8000) et PostgreSQL.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - port: 8000
+          protocol: TCP
+        - port: 5432
+          protocol: TCP
+    # Entre instances : réplication, et contrôle mutuel de l'état.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: asgard-pg
+      ports:
+        - port: 5432
+          protocol: TCP
+        - port: 8000
+          protocol: TCP
+    # API Émarge et ses Jobs.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: emarge
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [emarge-api, emarge-migrate, emarge-seed]
+      ports:
+        - port: 5432
+          protocol: TCP
+    # Keycloak.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 5432
+          protocol: TCP
+    # Sauvegarde quotidienne (D-16).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-sauvegarde
+      ports:
+        - port: 5432
+          protocol: TCP
+    # Copie des données depuis l'ancienne instance (ansible/migration-postgres.yml).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgres-migration
+      ports:
+        - port: 5432
+          protocol: TCP

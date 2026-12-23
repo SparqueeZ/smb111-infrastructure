@@ -24,10 +24,15 @@ metadata:
   labels:
     app.kubernetes.io/name: keycloak
 spec:
-  # Un seul réplica : cache local, pas de cluster Infinispan (D-09).
-  replicas: 1
+  # Deux réplicas, un par worker, qui partagent leurs caches (D-19).
+  # Remplacement un pod à la fois : l'autre sert. Pour changer de version mineure de Keycloak,
+  # arrêter d'abord les deux pods (--replicas=0) : deux versions ne doivent pas se mélanger.
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: keycloak
@@ -48,6 +53,13 @@ spec:
           operator: Exists
           effect: NoExecute
           tolerationSeconds: 30
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: keycloak
+              topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -64,7 +76,7 @@ spec:
             - name: KC_DB
               value: postgres
             - name: KC_DB_URL_HOST
-              value: postgres.data.svc.cluster.local
+              value: "{{ postgres_hote }}"
             - name: KC_DB_URL_DATABASE
               value: keycloak
             - name: KC_DB_USERNAME
@@ -87,8 +99,12 @@ spec:
             # En-têtes X-Forwarded-* acceptés seulement depuis le réseau des pods (Traefik).
             - name: KC_PROXY_TRUSTED_ADDRESSES
               value: "{{ k8s_pod_subnet }}"
+            # Caches partagés entre les deux pods. Ils se trouvent par la base (jdbc-ping) et
+            # échangent en TLS (activé par défaut), ports 7800 et 57800 (network-policies.yaml).
             - name: KC_CACHE
-              value: local
+              value: ispn
+            - name: KC_CACHE_STACK
+              value: jdbc-ping
             # Sondes et métriques sur le port de gestion 9000 (métriques : lot 8).
             - name: KC_HEALTH_ENABLED
               value: "true"
@@ -110,6 +126,15 @@ spec:
               containerPort: 8080
             - name: management
               containerPort: 9000
+            - name: jgroups
+              containerPort: 7800
+            - name: jgroups-fd
+              containerPort: 57800
+          # Laisse à Traefik le temps de ne plus envoyer de requêtes à ce pod avant son arrêt.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           startupProbe:
             httpGet:
               path: /health/started
@@ -137,6 +162,20 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+---
+# Une évacuation de nœud ne peut pas arrêter les deux pods à la fois.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: keycloak
+  namespace: identity
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
 ---
 apiVersion: v1
 kind: Service

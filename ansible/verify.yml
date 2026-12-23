@@ -56,6 +56,13 @@
       changed_when: false
       failed_when: v_can_i.stdout not in ['yes', 'no']
 
+    - name: Lire le cluster PostgreSQL
+      ansible.builtin.command:
+        argv: [kubectl, -n, data, get, cluster.postgresql.cnpg.io, asgard-pg, -o, json]
+      register: v_postgres
+      changed_when: false
+      failed_when: false
+
     - name: Lire le CronJob de sauvegarde
       ansible.builtin.command:
         argv: [kubectl, -n, data, get, cronjob, postgres-sauvegarde, -o, json]
@@ -89,6 +96,7 @@
     kubeadm_certs: "{{ (cp.v_kubeadm_certs.stdout | from_json).certificates }}"
     rbac_noms: "{{ (cp.v_rbac.stdout | from_json)['items'] | map(attribute='metadata.name') | list }}"
     cronjob: "{{ cp.v_cronjob.stdout | from_json if cp.v_cronjob.rc == 0 else {} }}"
+    postgres: "{{ (cp.v_postgres.stdout | from_json).status if cp.v_postgres.rc == 0 else {} }}"
     ports_attendus:
       - {ip: "{{ asgard_admin_ip }}", port: 22, ouvert: true}
       - {ip: "{{ asgard_admin_ip }}", port: "{{ k8s_api_port }}", ouvert: true}
@@ -159,6 +167,16 @@
         i_emarge_prets: >-
           {{ pods | selectattr('metadata.namespace', 'equalto', 'emarge') | selectattr('status.phase', 'equalto', 'Running')
              | map(attribute='metadata.name') | select('match', '^emarge-(api|web)-') | list | length }}
+        # Nœuds qui portent un pod prêt de chaque application : deux attendus (D-19).
+        i_repartition: >-
+          {%- set r = {'keycloak': [], 'prometheus': [], 'alertmanager': []} -%}
+          {%- for p in pods if p.metadata.namespace in ['identity', 'monitoring']
+                and p.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready')
+                    | selectattr('status', 'equalto', 'True') | list | length == 1 -%}
+          {%- set app = (p.metadata.labels | default({}))['app.kubernetes.io/name'] | default('') -%}
+          {%- if app in r and p.spec.nodeName not in r[app] -%}{%- set _ = r[app].append(p.spec.nodeName) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ r }}
         i_certs: >-
           {%- set r = [] -%}
           {%- for c in certificats -%}
@@ -204,6 +222,20 @@
             nom: Émarge répond par Traefik, 4 pods (API et web) en route
             ok: "{{ v_emarge.status | default(0) == 401 and i_emarge_prets | int >= 4 }}"
             detail: "API : HTTP {{ v_emarge.status | default('injoignable') }}, {{ i_emarge_prets }} pods"
+          - section: Pods
+            nom: Keycloak, un pod prêt sur chaque worker
+            ok: "{{ i_repartition.keycloak | length == 2 }}"
+            detail: "{{ i_repartition.keycloak | sort | join(', ') or 'aucun' }}"
+          - section: Pods
+            nom: Prometheus et Alertmanager, un pod prêt sur chaque worker
+            ok: "{{ i_repartition.prometheus | length == 2 and i_repartition.alertmanager | length == 2 }}"
+            detail: >-
+              Prometheus : {{ i_repartition.prometheus | sort | join(', ') or 'aucun' }} ;
+              Alertmanager : {{ i_repartition.alertmanager | sort | join(', ') or 'aucun' }}
+          - section: Base de données
+            nom: PostgreSQL, deux instances prêtes (asgard-pg)
+            ok: "{{ postgres.readyInstances | default(0) | int == 2 }}"
+            detail: "{{ postgres.readyInstances | default(0) }} prête(s), primaire {{ postgres.currentPrimary | default('inconnu') }}"
           - section: Certificats
             nom: Certificats cert-manager prêts, plus de 14 jours
             ok: "{{ i_certs | rejectattr('pret') | list | length == 0 and i_certs | map(attribute='jours') | min > 14 }}"
