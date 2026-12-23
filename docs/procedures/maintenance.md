@@ -92,6 +92,22 @@ scripts/mesurer-panne-noeud.py thor-wk-01             # le vrai test, 15 à 20 m
 4. Quand il affiche « RALLUMEZ », démarrer la VM (**Start**). Le script attend que tout soit de nouveau en double.
 5. Le bilan donne la durée de chaque coupure et compare les signatures acceptées à celles de la base. Journal et mesures : `~/rapports-asgard/`.
 
+6. **Rééquilibrer** : Kubernetes ne déplace pas les pods déjà lancés. Après le retour du nœud, regarder où ils sont :
+
+```bash
+kubectl -n emarge get pods -o wide
+kubectl -n cnpg-system get pods -o wide
+```
+
+Si les deux pods `emarge-api`, ou les deux pods `cnpg-cloudnative-pg`, sont sur le même worker, en supprimer **un seul** : son remplaçant part sur l'autre worker, et le pod restant assure le service.
+
+```bash
+kubectl -n emarge delete pod <un-des-deux-pods-emarge-api>
+kubectl -n cnpg-system delete pod <un-des-deux-pods-cnpg>
+```
+
+Résultat du 23/12/2026 : service revenu en moins d'une minute et demie, aucune signature perdue (D-19).
+
 Avant de relancer : attendre la fin de la séance précédente (Émarge refuse deux séances en même temps pour un groupe).
 
 ## Si un nœud ne revient pas

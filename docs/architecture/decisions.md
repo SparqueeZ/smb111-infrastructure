@@ -574,13 +574,13 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 **Avancement : PostgreSQL (22/12/2026).** `ansible/13_cloudnativepg.yml` a mis en place `asgard-pg` à côté de l'ancienne instance. **Émarge, Keycloak et la sauvegarde utilisent `asgard-pg` depuis le 22/12/2026, 10:48 UTC** : copie finale applications arrêtées, 9 tables / 576 lignes et 101 tables / 2540 lignes, nombres identiques, environ 50 s de coupure (capture `lot9-bascule-postgres.txt`). L'ancienne instance `postgres` reste en place pour un retour arrière, sans les écritures faites depuis ; elle sera retirée ensuite.
 - Copie d'essai : `emarge` (9 tables, 576 lignes) et `keycloak` (101 tables, 2 540 lignes), nombres de lignes identiques, 1 s par base.
 - Suppression brutale du pod primaire pendant des écritures continues : 19 s sans écriture possible (10:16:52 à 10:17:11 UTC), 22 tentatives refusées, 219 confirmées, **aucune écriture confirmée perdue**. L'ancien primaire est revenu en réplica en 30 s.
-- Cet essai couvre la perte du pod, pas celle du nœud : la détection y sera plus longue, à mesurer. Capture : [lot9-cloudnativepg.txt](../captures/lot9-cloudnativepg.txt).
+- Cet essai couvre la perte du pod, pas celle du nœud, mesurée le 23/12/2026 (voir plus bas). Capture : [lot9-cloudnativepg.txt](../captures/lot9-cloudnativepg.txt).
 
 **Avancement : Keycloak (22/12/2026).** Deux pods, un par worker, caches partagés en TLS (`vendor_cluster_size` = 2 sur chacun). Ouverture réseau `keycloak-entre-pods` (ports 7800 et 57800) dans `network-policies.yaml`.
 - Passage de un à deux pods sans coupure de service : une requête sans réponse sur 76, une par seconde.
 - Une session ouverte est reconnue à chaque fois (20 contrôles, requêtes réparties entre les deux pods).
 - Perte brutale des deux pods, l'un après l'autre (`14_keycloak.yml --tags demo-session`) : **la session ouverte est conservée**, et un formulaire de connexion affiché avant la suppression aboutit après. Capture : [lot9-keycloak-deux-pods.txt](../captures/lot9-keycloak-deux-pods.txt).
-- **Limite mesurée** : première suppression, aucune erreur. Seconde suppression, **46 s pendant lesquelles les connexions échouent** (erreur 500 après 5 s d'attente), alors que l'autre pod est en route. Le pod mort n'a pas fermé ses liens réseau : le survivant attend sa réponse pour enregistrer chaque code de connexion, jusqu'à le déclarer perdu. Un nœud coupé net devrait produire le même effet. Durée du même ordre que la détection d'un nœud perdu par Kubernetes (environ 40 s, D-15) : réglage par défaut conservé, à mesurer pendant la coupure de Thor.
+- **Limite mesurée** : première suppression, aucune erreur. Seconde suppression, **46 s pendant lesquelles les connexions échouent** (erreur 500 après 5 s d'attente), alors que l'autre pod est en route. Le pod mort n'a pas fermé ses liens réseau : le survivant attend sa réponse pour enregistrer chaque code de connexion, jusqu'à le déclarer perdu. Un nœud coupé net devrait produire le même effet. Durée du même ordre que la détection d'un nœud perdu par Kubernetes (environ 40 s, D-15) : réglage par défaut conservé, mesuré pendant la coupure de Thor (voir plus bas).
 - Pour changer de version mineure de Keycloak, arrêter d'abord les deux pods : deux versions ne doivent pas se mélanger dans la même grappe.
 
 **Avancement : supervision (22/12/2026).** Deux Prometheus et deux Alertmanager, un de chaque par worker (anti-affinité obligatoire), un volume par Prometheus. Capture : [lot9-supervision-deux.txt](../captures/lot9-supervision-deux.txt).
@@ -589,14 +589,27 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 - kube-state-metrics et l'operator restent à une réplique, recréés ailleurs après 30 s (D-15).
 - Les contrôles du compteur Discord (`22`, `25`) additionnent les deux instances.
 
-**À vérifier pendant la mise en œuvre.**
-- La durée réelle de la bascule quand une VM s'arrête net : la détection passe par le nœud déclaré `NotReady`, puis la promotion du réplica.
-- La place sur le disque de Tyr : il portera en plus une instance PostgreSQL (10 Gi) et un Prometheus (10 Gi).
+**Résultat : perte brutale de Thor pendant une séance (23/12/2026).** VM arrêtée dans CloudStack à 22:11:58 UTC, alors que Thor portait le primaire PostgreSQL et Grafana : le cas le plus défavorable. **Le service est revenu seul en moins d'une minute et demie, sans perdre de signature.** Capture : [lot9-panne-thor.txt](../captures/lot9-panne-thor.txt).
+
+| Depuis la panne | Événement |
+|---|---|
+| 45 s | Kubernetes déclare Thor indisponible |
+| 64 s | la réplique PostgreSQL de Tyr devient primaire |
+| 72 s | l'API d'Émarge répond de nouveau |
+| 81 s | les nouvelles connexions Keycloak aboutissent |
+| 93 s | Grafana répond, recréé sur Tyr |
+| 2 min 42 s | alerte « nœud indisponible » envoyée sur Discord |
+
+- Pendant la panne, la page d'Émarge a répondu par intermittence pendant 48 s (12 s de coupure continue au plus).
+- **10 signatures sur 10 acceptées, 10 dans la base.** Les élèves qui ont signé pendant la coupure ont dû réessayer, jusqu'à 73 s.
+- Thor rallumé, tous les composants ont retrouvé leurs deux exemplaires 68 s après son retour dans le cluster, sans intervention.
+- **La répartition, elle, ne revient pas seule** : Kubernetes ne déplace pas un pod qui fonctionne. L'API d'Émarge et l'opérateur CloudNativePG avaient leurs deux pods sur Tyr. À rééquilibrer après chaque panne ([maintenance.md](../procedures/maintenance.md)), sinon la perte de Tyr couperait l'API plus longtemps.
+- Disque de Tyr, avec PostgreSQL et Prometheus en plus : 14,3 Gio utilisés sur 47,4.
 
 **Limites.**
 - Odin reste un point unique : API Kubernetes et DNS interne (D-06, D-17).
 - Avec 2 workers, un worker en panne laisse un seul exemplaire de tout : une seconde panne coupe le service.
-- Les réplicas ne se recréent pas ailleurs (volumes locaux, un seul worker restant) : la redondance revient avec le nœud.
+- PostgreSQL, Keycloak, Prometheus et Alertmanager ne se recréent pas ailleurs (volumes locaux ou un pod par worker) : leur redondance revient avec le nœud.
 
 ## D-20 — Mímir : VM d'infrastructure hors du cluster
 
