@@ -3,7 +3,6 @@
 #   ansible-playbook 13_cloudnativepg.yml               opérateur, cluster asgard-pg, contrôles
 #   ansible-playbook 13_cloudnativepg.yml --tags check  contrôles seulement
 # Prérequis : 12_secrets.yml (Secrets asgard-pg-*).
-# Copie des données de l'ancienne instance : migration-postgres.yml.
 - name: CloudNativePG
   hosts: control_plane
   become: true

@@ -1,0 +1,83 @@
+Lot 9 — EXG FCT 05 : maintenance des trois nœuds avec PostgreSQL en deux instances (D-17, D-19), 24/12/2026, heures UTC
+Commande : scripts/mesurer-maintenance.py (lance maintenance.yml, trois contrôles par seconde depuis le poste, par le VPN)
+Sauvegarde faite juste avant : asgard-2026-12-24T111400Z.tar.gpg, déchiffrement et empreintes OK
+
+11:15:29  Mesure lancée. Primaire PostgreSQL : asgard-pg-1
+11:15:41  maintenance.yml lancé
+11:16:16  API d'Émarge avec la base : échec (lecture : HTTP 502 {"erreur": "Bad Gateway"})
+11:16:17  API d'Émarge avec la base : rétabli
+11:16:19  [cluster] Émarge API, pods prêts : 2 → 1
+11:16:19  [cluster] Émarge web, pods prêts : 2 → 1
+11:16:19  [cluster] Prometheus, pods prêts : 2 → 1
+11:16:19  [cluster] Alertmanager, pods prêts : 2 → 1
+11:16:19  [cluster] thor-wk-01 en maintenance : non → oui
+11:16:25  [cluster] PostgreSQL, instances prêtes : 2 → 1
+11:16:25  [cluster] Keycloak, pods prêts : 2 → 1
+11:16:29  [cluster] Émarge API, pods prêts : 1 → 2
+11:16:26  Page d'Émarge : échec (_ssl.c:984: The handshake operation timed out)
+11:16:30  Page d'Émarge : rétabli
+11:16:27  API d'Émarge avec la base : échec (lecture : HTTP 401 {"error": "unauthorized", "message": "Jeton invalide ou expir)
+11:16:31  Page d'Émarge : échec (_ssl.c:984: The handshake operation timed out)
+11:16:35  Page d'Émarge : rétabli
+11:16:31  API d'Émarge avec la base : rétabli
+11:17:02  [cluster] thor-wk-01 en maintenance : oui → non
+11:17:54  [cluster] Émarge web, pods prêts : 1 → 2
+11:17:54  [cluster] Prometheus, pods prêts : 1 → 2
+11:17:54  [cluster] Alertmanager, pods prêts : 1 → 2
+11:18:08  [cluster] PostgreSQL, instances prêtes : 1 → 2
+11:18:16  [cluster] Keycloak, pods prêts : 1 → 2
+11:18:25  Page d'Émarge : échec (HTTP 502)
+11:18:26  Page d'Émarge : rétabli
+11:18:26  API d'Émarge avec la base : échec (lecture : HTTP 502 {"erreur": "Bad Gateway"})
+11:18:27  [cluster] tyr-wk-02 en maintenance : non → oui
+11:18:27  Nouvelle connexion Keycloak : échec (HTTP 500)
+11:18:30  Nouvelle connexion Keycloak : rétabli
+11:18:31  API d'Émarge avec la base : rétabli
+11:18:34  [cluster] PostgreSQL, primaire : asgard-pg-1 → asgard-pg-2
+11:18:34  [cluster] PostgreSQL, instances prêtes : 2 → 1
+11:18:34  [cluster] Keycloak, pods prêts : 2 → 1
+11:18:34  [cluster] Émarge API, pods prêts : 2 → 1
+11:18:34  [cluster] Émarge web, pods prêts : 2 → 1
+11:18:34  [cluster] Grafana, pods prêts : 1 → 0
+11:18:34  [cluster] Prometheus, pods prêts : 2 → 1
+11:18:34  [cluster] Alertmanager, pods prêts : 2 → 1
+11:18:47  [cluster] Émarge API, pods prêts : 1 → 2
+11:18:48  Page d'Émarge : échec (_ssl.c:984: The handshake operation timed out)
+11:18:52  Page d'Émarge : rétabli
+11:18:56  [cluster] Grafana, pods prêts : 0 → 1
+11:18:51  API d'Émarge avec la base : échec (lecture : HTTP 401 {"error": "unauthorized", "message": "Jeton invalide ou expir)
+11:18:56  API d'Émarge avec la base : rétabli
+11:18:53  Page d'Émarge : échec (_ssl.c:984: The handshake operation timed out)
+11:18:57  Page d'Émarge : rétabli
+11:18:56  Nouvelle connexion Keycloak : échec (HTTP 503)
+11:19:03  Nouvelle connexion Keycloak : rétabli
+11:19:24  [cluster] tyr-wk-02 en maintenance : oui → non
+11:20:06  [cluster] PostgreSQL, instances prêtes : 1 → 2
+11:20:06  [cluster] Émarge web, pods prêts : 1 → 2
+11:20:06  [cluster] Alertmanager, pods prêts : 1 → 2
+11:20:10  [cluster] Prometheus, pods prêts : 1 → 2
+11:20:32  [cluster] Keycloak, pods prêts : 1 → 2
+11:20:45  [cluster] odin-cp-01 en maintenance : non → oui
+11:20:58  Page d'Émarge : échec ([Errno -3] Temporary failure in name resolution)
+11:20:58  Nouvelle connexion Keycloak : échec ([Errno -3] Temporary failure in name resolution)
+11:20:58  API d'Émarge avec la base : échec ([Errno -3] Temporary failure in name resolution)
+11:21:18  Page d'Émarge : rétabli
+11:21:18  API d'Émarge avec la base : rétabli
+11:21:18  Nouvelle connexion Keycloak : rétabli
+11:21:43  maintenance.yml terminé, code 0
+11:21:44  [cluster] odin-cp-01 en maintenance : oui → non
+
+BILAN — maintenance, 11:15:41 à 11:22:13 UTC (6.5 min)
+
+Page d'Émarge                      362 essais,   7 échecs, entre 11:16:26 et 11:21:18 (292 s) ; plus longue coupure continue 20 s
+API d'Émarge avec la base          359 essais,  10 échecs, entre 11:16:16 et 11:21:18 (303 s) ; plus longue coupure continue 20 s
+Nouvelle connexion Keycloak        351 essais,   8 échecs, entre 11:18:27 et 11:21:18 (171 s) ; plus longue coupure continue 20 s
+
+=== maintenance.yml : bilan
+PLAY RECAP *********************************************************************
+odin-cp-01                 : ok=17   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+thor-wk-01                 : ok=17   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+tyr-wk-02                  : ok=17   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+
+=== Après rééquilibrage de l'API et de l'opérateur CloudNativePG (un pod par worker)
+verify.yml, 12:24:21 (heure locale) : 17 contrôles OK sur 17

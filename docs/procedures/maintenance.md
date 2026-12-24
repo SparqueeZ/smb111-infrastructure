@@ -57,21 +57,24 @@ Les PodDisruptionBudgets (`minAvailable: 1`) empêchent le drain de couper les d
 
 ## Coupures attendues
 
-Mesurées le 12/12/2026 (détail dans D-17), **avec l'ancienne base unique sur Thor**. À refaire avec PostgreSQL en deux instances (D-19) :
+Mesurées le 24/12/2026 avec PostgreSQL en deux instances (détail dans D-17) :
 
 | Nœud redémarré | Effet |
 |---|---|
-| Thor | **API d'Émarge en erreur 503 pendant environ 50 s** : PostgreSQL est arrêté. Keycloak est touché aussi. Les pages déjà chargées restent affichées. Quelques requêtes isolées sans réponse en plus |
-| Tyr | quelques requêtes isolées sans réponse pendant environ 25 s |
-| Odin | `kubectl` indisponible 1 à 2 min. L'application reste servie, mais le DNS interne (dnsmasq) est coupé : quelques requêtes échouent si le nom n'est pas déjà en cache sur le poste |
+| Worker qui porte la réplique PostgreSQL | quelques erreurs, 5 s au plus à chaque fois |
+| Worker qui porte le primaire PostgreSQL | quelques erreurs, 5 s au plus à chaque fois ; nouvelles connexions refusées 3 s puis 7 s |
+| Odin | `kubectl` indisponible. L'application reste servie, mais le DNS interne (dnsmasq) est coupé environ 20 s : échec si le nom n'est pas déjà en cache sur le poste |
 
-Les requêtes isolées viennent du répartiteur de charge CloudStack : il met une dizaine de secondes à écarter un worker muet (mesuré le 22/12/2026, D-19).
-
-Mesure : lancer la sonde dans un second terminal pendant la maintenance.
+Lancer la maintenance et la mesure ensemble (à la place de `ansible-playbook maintenance.yml`) :
 
 ```bash
-~/smb111-infrastructure/scripts/sonde-disponibilite.sh   # Ctrl+C à la fin : résumé des coupures
+export KUBECONFIG=~/.kube/asgard-admin.kubeconfig
+cd ~/smb111-infrastructure
+scripts/mesurer-maintenance.py --essai   # 15 s de mesure, sans maintenance
+scripts/mesurer-maintenance.py           # mesure et maintenance des trois nœuds
 ```
+
+À la fin, rééquilibrer les pods : voir l'étape 6 du test de panne ci-dessous.
 
 Le résultat est reporté dans D-17.
 
