@@ -18,7 +18,7 @@ Chemin d'une requête (décision D6 du brief : un seul hôte, pas de CORS) :
 
 ```
 navigateur ─HTTPS─> Traefik (emarge.asgard.internal, certificat asgard-ca)
-                      ├─ /api/* ──> Service emarge-api:8000 ──> postgres.data:5432 (base emarge)
+                      ├─ /api/* ──> Service emarge-api:8000 ──> asgard-pg-rw.data:5432 (base emarge)
                       └─ /*     ──> Service emarge-web:8080
 emarge-api ─HTTPS─> auth.asgard.internal (clés JWKS de Keycloak)
 Prometheus  ──────> emarge-api:8081/metrics (lot 8, jamais publié par Traefik)
@@ -43,9 +43,9 @@ Toute la configuration de l'API passe par des variables d'environnement, validé
 
 | Variable | Valeur cible | Source Kubernetes | Remarque |
 |---|---|---|---|
-| `PGHOST` | `postgres.data.svc.cluster.local` | ConfigMap | Service du lot 5 (D-05) |
+| `PGHOST` | `asgard-pg-rw.data.svc.cluster.local` | ConfigMap | Instance primaire du cluster `asgard-pg` (D-19) |
 | `PGPORT` | `5432` | ConfigMap | |
-| `PGDATABASE` | `emarge` | ConfigMap | Base créée par `13_postgres.yml` |
+| `PGDATABASE` | `emarge` | ConfigMap | Base créée par `13_cloudnativepg.yml` |
 | `PGUSER` | `emarge` | Secret `emarge-db` (clé `username`) | Existe déjà (`12_secrets.yml`) |
 | `PGPASSWORD` | — | Secret `emarge-db` (clé `password`) | Existe déjà, valeur dans le vault |
 | `PGSSLMODE` | `disable` | ConfigMap | PostgreSQL n'a pas de TLS (point ouvert du brief), flux limité par NetworkPolicy |

@@ -143,27 +143,3 @@ spec:
                 secretName: postgres-app
             - name: tmp
               emptyDir: {}
----
-# Refus par défaut des flux entrants dans data (19_network_policies.yml) : seul le pod de
-# sauvegarde du namespace data est ajouté aux clients de PostgreSQL. L'accès au cluster
-# asgard-pg est ouvert de la même façon dans asgard-pg-reseau.yaml.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: sauvegarde-vers-postgres
-  namespace: data
-  labels:
-    app.kubernetes.io/part-of: asgard
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: postgres
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: postgres-sauvegarde
-      ports:
-        - port: 5432
-          protocol: TCP

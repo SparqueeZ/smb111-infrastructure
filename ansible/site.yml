@@ -33,8 +33,8 @@
 - name: Secrets Kubernetes
   ansible.builtin.import_playbook: 12_secrets.yml
 
-- name: PostgreSQL
-  ansible.builtin.import_playbook: 13_postgres.yml
+- name: PostgreSQL en deux instances
+  ansible.builtin.import_playbook: 13_cloudnativepg.yml
 
 - name: Keycloak
   ansible.builtin.import_playbook: 14_keycloak.yml

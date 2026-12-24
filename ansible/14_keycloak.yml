@@ -1,6 +1,6 @@
 ---
 # Lot 6 — Keycloak dans le namespace identity, exposé sur https://auth.asgard.internal (décision D-09).
-# Prérequis : 10_pki.yml (asgard-ca), 11_dns.yml, 12_secrets.yml (keycloak-db, keycloak-admin), 13_postgres.yml.
+# Prérequis : 10_pki.yml (asgard-ca), 11_dns.yml, 12_secrets.yml (keycloak-db, keycloak-admin), 13_cloudnativepg.yml.
 - name: Racine Asgard de confiance sur le control plane
   hosts: control_plane
   become: true

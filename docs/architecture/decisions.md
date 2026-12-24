@@ -583,10 +583,17 @@ Mesure de D-17 : un simple redémarrage de Thor coupe l'API 51 s. Une panne de T
 
 **Répartiteur de charge CloudStack (vérifié le 22/12/2026).** D-17 le croyait sans contrôle de santé. Ports 80 et 443 de Tyr bloqués pendant 2 minutes (paquets ignorés, comme une VM éteinte), 2 requêtes par seconde sur Émarge : 12 échecs sur 420, tous dans les 10 premières secondes, puis aucun jusqu'à la fin du blocage ni au retour de Tyr. Le répartiteur écarte donc seul un worker muet : rien à corriger. Capture : [lot9-repartiteur.txt](../captures/lot9-repartiteur.txt).
 
-**Avancement : PostgreSQL (22/12/2026).** `ansible/13_cloudnativepg.yml` a mis en place `asgard-pg` à côté de l'ancienne instance. **Émarge, Keycloak et la sauvegarde utilisent `asgard-pg` depuis le 22/12/2026, 10:48 UTC** : copie finale applications arrêtées, 9 tables / 576 lignes et 101 tables / 2540 lignes, nombres identiques, environ 50 s de coupure (capture `lot9-bascule-postgres.txt`). L'ancienne instance `postgres` reste en place pour un retour arrière, sans les écritures faites depuis ; elle sera retirée ensuite.
+**Avancement : PostgreSQL (22/12/2026).** `ansible/13_cloudnativepg.yml` a mis en place `asgard-pg` à côté de l'ancienne instance. **Émarge, Keycloak et la sauvegarde utilisent `asgard-pg` depuis le 22/12/2026, 10:48 UTC** : copie finale applications arrêtées, 9 tables / 576 lignes et 101 tables / 2540 lignes, nombres identiques, environ 50 s de coupure (capture `lot9-bascule-postgres.txt`). L'ancienne instance `postgres` a été gardée deux jours pour un retour arrière, puis **retirée le 24/12/2026** (voir plus bas).
 - Copie d'essai : `emarge` (9 tables, 576 lignes) et `keycloak` (101 tables, 2 540 lignes), nombres de lignes identiques, 1 s par base.
 - Suppression brutale du pod primaire pendant des écritures continues : 19 s sans écriture possible (10:16:52 à 10:17:11 UTC), 22 tentatives refusées, 219 confirmées, **aucune écriture confirmée perdue**. L'ancien primaire est revenu en réplica en 30 s.
 - Cet essai couvre la perte du pod, pas celle du nœud, mesurée le 23/12/2026 (voir plus bas). Capture : [lot9-cloudnativepg.txt](../captures/lot9-cloudnativepg.txt).
+
+**Retrait de l'ancienne instance (24/12/2026).** Après le test de panne et la maintenance des trois nœuds.
+- Avant : aucune connexion ; aucun émargement ni compte Keycloak absent d'`asgard-pg` (416 émargements dans l'ancienne, 475 dans la nouvelle).
+- Arrêt sans effacement d'abord, puis contrôles : page, lecture en base, connexion Keycloak et sauvegarde, sans échec.
+- Supprimés : StatefulSet, Service et volume de `postgres`, ConfigMap `postgres-scripts`, Secret `postgres-superuser`, deux NetworkPolicies, et les playbooks `13_postgres.yml` et `migration-postgres.yml` (toujours lisibles dans l'historique git).
+- **Gardé : le Secret `postgres-app`.** Malgré son nom, la sauvegarde nocturne y lit les mots de passe des applications.
+- `site.yml` installe désormais `13_cloudnativepg.yml`.
 
 **Avancement : Keycloak (22/12/2026).** Deux pods, un par worker, caches partagés en TLS (`vendor_cluster_size` = 2 sur chacun). Ouverture réseau `keycloak-entre-pods` (ports 7800 et 57800) dans `network-policies.yaml`.
 - Passage de un à deux pods sans coupure de service : une requête sans réponse sur 76, une par seconde.

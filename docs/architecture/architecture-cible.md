@@ -124,7 +124,7 @@ Domaine interne : `asgard.internal`. Il est servi par dnsmasq sur Odin, sauf si 
 | CNI | Calico, encapsulation VXLAN, BGP désactivé : le routeur du VPC ne connaît pas le réseau des pods | `calico-system` |
 | Entrée HTTP/HTTPS | Traefik en DaemonSet sur les workers, ports hôtes 80 et 443 | `traefik` |
 | Certificats | cert-manager, ClusterIssuer `asgard-ca` | `cert-manager` |
-| Base de données | PostgreSQL en StatefulSet unique, volume local-path | `data` |
+| Base de données | PostgreSQL en deux instances (CloudNativePG, D-19), une par worker, volumes local-path | `data` |
 | Identités | Keycloak 26.8.2 (une réplique, `auth.asgard.internal`), realm `asgard`, OIDC pour Kubernetes (kubelogin, préfixe `oidc:`), Grafana et Émarge. Voir D-09 et D-10 | `identity` |
 | Application | Émarge, API et web à deux réplicas, anti-affinité Thor / Tyr | `emarge` |
 | Supervision | kube-prometheus-stack, Loki | `monitoring` |

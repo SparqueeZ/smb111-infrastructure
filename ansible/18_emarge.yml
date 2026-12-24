@@ -1,7 +1,7 @@
 ---
 # Lot 7 — application Émarge dans le namespace emarge, sur https://emarge.asgard.internal.
 # Prérequis : 10_pki.yml (asgard-ca), 11_dns.yml, 12_secrets.yml (emarge-db, emarge-app),
-# 13_postgres.yml (base et compte emarge), 15_realm.yml (client emarge public + audience).
+# 13_cloudnativepg.yml (base et compte emarge), 15_realm.yml (client emarge public + audience).
 #
 # Ordre : configuration et exposition, puis Job de migration (attendu jusqu'à Completed),
 # puis Deployments. Une nouvelle version = nouvelles empreintes et emarge_version dans
