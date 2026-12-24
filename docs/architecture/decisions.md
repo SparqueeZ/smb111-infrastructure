@@ -455,7 +455,7 @@ Les pods avec volume local-path gardent les 5 minutes : Prometheus, Loki, Postgr
 
 **Choix de conception.**
 - Deux plays séparés (workers, puis control plane) plutôt qu'un ordre implicite : Odin est le premier de l'inventaire et serait sinon traité en premier.
-- PostgreSQL est exclu du drain (`--pod-selector`) : son volume est lié à Thor, l'évacuer le laisserait en attente sans pouvoir démarrer ailleurs.
+- *Remplacé par D-19 (22/12/2026) : le drain évacue aussi PostgreSQL, le rôle de primaire passe d'abord sur l'autre worker.* Choix d'origine : PostgreSQL est exclu du drain (`--pod-selector`) : son volume est lié à Thor, l'évacuer le laisserait en attente sans pouvoir démarrer ailleurs.
 - Pas de `rollout restart` pour rééquilibrer Émarge après un redémarrage : avec l'anti-affinité obligatoire (une réplique par worker) et deux workers, le pod supplémentaire créé par le rollout ne trouverait aucune place, et le rollout resterait bloqué.
 
 **Vérification.** `verify.yml` le 12/12/2026 : 14 contrôles sur 14 OK, avant comme après la maintenance.
@@ -471,8 +471,20 @@ Les pods avec volume local-path gardent les 5 minutes : Prometheus, Loki, Postgr
 
 Soit environ 1 min 30 de service dégradé sur 7 min de maintenance, dont 51 s sans API. Capture : [lot9-exg-fct-05-maintenance.txt](../captures/lot9-exg-fct-05-maintenance.txt).
 
+**Seconde mesure, avec PostgreSQL en deux instances (24/12/2026).** `maintenance.yml` lancé par `scripts/mesurer-maintenance.py` : trois nœuds mis à jour et redémarrés en 6 min, sans erreur. Contrôles plus exigeants que le 12/12 : page, lecture en base avec un compte connecté et nouvelle connexion Keycloak, chaque seconde.
+
+| Nœud | Effet mesuré |
+|---|---|
+| Thor (réplique PostgreSQL) | erreurs brèves, 4 à 5 s au plus à chaque fois ; connexions Keycloak sans échec |
+| Tyr (primaire PostgreSQL) | rôle de primaire transféré sur Thor ; API et page 5 s au plus à chaque fois, connexions 3 s puis 7 s |
+| Odin | **20 s pendant lesquelles le nom `emarge.asgard.internal` n'est plus résolu** (dnsmasq, D-06). Les pods ne sont pas touchés |
+
+**La coupure de 51 s de l'API a disparu.** Il reste des erreurs de quelques secondes : la maintenance n'est pas totalement invisible, et la plus longue coupure vient maintenant du DNS sur Odin. Capture : [lot9-maintenance-deux-instances.txt](../captures/lot9-maintenance-deux-instances.txt).
+
+Défaut de l'application relevé pendant la mesure : deux fois, un jeton valide a été refusé en 401 pendant 4 à 5 s, juste après la création d'un pod de l'API. Cause probable : l'API répond 401 à toute erreur de vérification, y compris quand elle ne peut pas lire les clés publiques de Keycloak (`server/src/middlewares/auth.ts`). Une erreur 503 serait plus juste. À corriger dans le dépôt de l'application.
+
 **Limites.**
-- **Redémarrage de Thor = coupure** d'Émarge et de Keycloak pendant 1 à 2 min (PostgreSQL unique, D-05).
+- *Levé le 24/12/2026 (D-19), voir la seconde mesure.* Constat d'origine : redémarrage de Thor = coupure d'Émarge et de Keycloak pendant 1 à 2 min (PostgreSQL unique, D-05).
 - **Redémarrage d'Odin = API Kubernetes et DNS interne coupés** pendant 1 à 2 min (control plane unique, dnsmasq sur Odin). L'application reste servie, mais un poste qui doit résoudre le nom à ce moment-là échoue.
 - *Corrigé par la mesure du 22/12/2026 (D-19) : le répartiteur écarte un worker muet après une dizaine de secondes.* Constat d'origine : **le répartiteur de charge CloudStack n'a pas de contrôle de santé** : il envoie des requêtes à un worker en cours de redémarrage, qui échouent. La coupure vue par les utilisateurs peut donc dépasser celle de PostgreSQL.
 - Le playbook ne planifie rien : il est lancé à la main, en dehors des heures de cours.
