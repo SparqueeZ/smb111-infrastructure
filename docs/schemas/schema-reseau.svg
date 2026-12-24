@@ -22,7 +22,7 @@
 
   <rect x="0" y="0" width="1500" height="1080" fill="#ffffff"/>
   <text x="30" y="42" font-size="24" font-weight="700" fill="#0f172a">Asgard — schéma réseau</text>
-  <text x="30" y="66" class="s">Projet SMB111 · CloudStack smb-g3 · état au 15/12/2026. En pointillés violets : évolutions décidées (D-19, D-20), pas encore en place.</text>
+  <text x="30" y="66" class="s">Projet SMB111 · CloudStack smb-g3 · état au 24/12/2026. En pointillés violets : évolution décidée (D-20), pas encore en place.</text>
 
   <!-- Colonne de gauche : hors du lab -->
   <rect x="30" y="120" width="240" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
@@ -74,7 +74,10 @@
   <text x="344" y="722" class="t">sortie Internet des VM</text>
 
   <text x="330" y="420" class="s">3 IP publiques sur 3 utilisées :</text>
-  <text x="330" y="438" class="s">Mímir n'a pas d'IP publique.</text>
+  <text x="330" y="438" class="s">Mímir n'aura pas d'IP publique.</text>
+  <text x="330" y="470" class="s">Les pods joignent aussi l'IP</text>
+  <text x="330" y="488" class="s">applicative (443) pour Keycloak :</text>
+  <text x="330" y="506" class="s">auth.asgard.internal.</text>
 
   <!-- Entrées depuis les postes -->
   <path d="M270,150 H330" class="in" marker-end="url(#ain)"/>
@@ -189,7 +192,7 @@
   <path d="M46,1024 H96" class="in" marker-end="url(#ain)"/><text x="104" y="1028" class="t">flux entrant autorisé (ports ouverts)</text>
   <path d="M370,1024 H420" class="out" marker-end="url(#aout)"/><text x="428" y="1028" class="t">flux sortant autorisé</text>
   <path d="M620,1024 H670" class="int" marker-end="url(#aint)"/><text x="678" y="1028" class="t">accès d'administration hors du VPC</text>
-  <path d="M940,1024 H990" class="new" marker-end="url(#anew)"/><text x="998" y="1028" class="t">prévu (D-19, D-20), pas encore en place</text>
+  <path d="M940,1024 H990" class="new" marker-end="url(#anew)"/><text x="998" y="1028" class="t">prévu (D-20), pas encore en place</text>
   <rect x="46" y="1040" width="14" height="14" fill="#eff6ff" stroke="#2563eb"/><text x="66" y="1052" class="s">adresse publique</text>
   <rect x="200" y="1040" width="14" height="14" fill="#fef2f2" stroke="#b91c1c"/><text x="220" y="1052" class="s">filtrage (ACL du routeur)</text>
   <rect x="400" y="1040" width="14" height="14" fill="#e0f2fe" stroke="#0284c7"/><text x="420" y="1052" class="s">réseau virtuel du cluster</text>

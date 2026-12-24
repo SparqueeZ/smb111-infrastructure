@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1810 1080" width="1810" height="1080" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Asgard — schéma logique</title>
+<style>.t{font-size:13px;fill:#1e293b}.s{font-size:12px;fill:#475569}.b{font-size:14px;font-weight:600;fill:#0f172a}.h{font-size:15px;font-weight:700;fill:#0f172a}.n{font-size:12px;font-weight:700}.l{font-size:12px;paint-order:stroke;stroke:#f0f9ff;stroke-width:4px}.f{stroke-width:2;fill:none}</style>
+<defs><marker id="aapp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><marker id="ain" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="aout" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d97706"/></marker><marker id="anew" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker><marker id="aobs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/></marker></defs>
+<rect width="1810" height="1080" fill="#ffffff"/>
+<text x="30" y="42" font-size="24" font-weight="700" fill="#0f172a">Asgard — schéma logique</text>
+<text x="30" y="66" class="s">Projet SMB111 · composants et relations · état au 24/12/2026. Une flèche part du composant qui agit.</text>
+<rect x="290" y="96" width="1230" height="850" rx="12" fill="#f0f9ff" stroke="#38bdf8"/><text x="308" y="122" class="h">Cluster Kubernetes (Odin, Thor, Tyr)</text>
+<rect x="30" y="260" width="210" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="42" y="283" class="b">Utilisateurs d'Émarge</text>
+<text x="42" y="302" class="s">apprenants, formateurs,</text>
+<text x="42" y="319" class="s">gestionnaires (navigateur)</text>
+<rect x="30" y="846" width="210" height="72" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="42" y="869" class="b">Équipe</text>
+<text x="42" y="888" class="s">kubectl, Ansible (VPN)</text>
+<rect x="1590" y="400" width="190" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1602" y="423" class="b">Poste de contrôle</text>
+<text x="1602" y="442" class="s">archive chiffrée</text>
+<text x="1602" y="459" class="s">(backup.yml, à la main)</text>
+<rect x="1590" y="560" width="190" height="72" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="1602" y="583" class="b">Discord</text>
+<text x="1602" y="602" class="s">salon #alertes</text>
+<rect x="1590" y="700" width="190" height="92" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="7 4"/>
+<text x="1602" y="723" class="b">Mímir (prévu)</text>
+<text x="1602" y="742" class="s">sauvegardes hors cluster,</text>
+<text x="1602" y="759" class="s">veille de la supervision</text>
+<text x="1602" y="776" class="s">(D-20)</text>
+<rect x="320" y="150" width="180" height="490" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="332" y="173" class="b">Traefik</text>
+<text x="332" y="192" class="s">ns traefik</text>
+<text x="332" y="226" class="s">point d'entrée unique</text>
+<text x="332" y="243" class="s">termine le HTTPS</text>
+<text x="332" y="277" class="s">emarge.asgard.internal</text>
+<text x="332" y="294" class="s">auth.asgard.internal</text>
+<text x="332" y="311" class="s">grafana.asgard.internal</text>
+<rect x="460" y="158" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="476" y="172" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="320" y="700" width="180" height="80" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="332" y="723" class="b">cert-manager</text>
+<text x="332" y="742" class="s">ns cert-manager</text>
+<text x="332" y="759" class="s">PKI interne asgard-ca</text>
+<rect x="460" y="708" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="476" y="722" text-anchor="middle" class="n" fill="#b45309">×1</text>
+<rect x="610" y="150" width="220" height="72" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="622" y="173" class="b">Émarge web</text>
+<text x="622" y="192" class="s">ns emarge · pages du site</text>
+<rect x="790" y="158" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="806" y="172" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="610" y="260" width="220" height="84" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="622" y="283" class="b">Émarge API</text>
+<text x="622" y="302" class="s">ns emarge · règles métier</text>
+<text x="622" y="319" class="s">2 à 4 pods selon la charge</text>
+<rect x="790" y="268" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="806" y="282" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="610" y="400" width="220" height="84" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="622" y="423" class="b">Keycloak</text>
+<text x="622" y="442" class="s">ns identity · comptes,</text>
+<text x="622" y="459" class="s">connexions, rôles</text>
+<rect x="790" y="408" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="806" y="422" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="610" y="560" width="220" height="72" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="622" y="583" class="b">Grafana</text>
+<text x="622" y="602" class="s">ns monitoring · tableaux</text>
+<rect x="790" y="568" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="806" y="582" text-anchor="middle" class="n" fill="#b45309">×1</text>
+<rect x="610" y="700" width="220" height="80" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="622" y="723" class="b">Alloy</text>
+<text x="622" y="742" class="s">ns monitoring · lit les</text>
+<text x="622" y="759" class="s">journaux de chaque nœud</text>
+<rect x="790" y="708" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="806" y="722" text-anchor="middle" class="n" fill="#15803d">×3</text>
+<rect x="960" y="150" width="220" height="72" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="972" y="173" class="b">KEDA</text>
+<text x="972" y="192" class="s">ns keda · mise à l'échelle</text>
+<rect x="1140" y="158" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="1156" y="172" text-anchor="middle" class="n" fill="#b45309">×1</text>
+<rect x="960" y="260" width="220" height="84" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="972" y="283" class="b">PostgreSQL primaire</text>
+<text x="972" y="302" class="s">ns data · asgard-pg</text>
+<text x="972" y="319" class="s">bases emarge et keycloak</text>
+<rect x="960" y="400" width="220" height="84" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="972" y="423" class="b">PostgreSQL réplique</text>
+<text x="972" y="442" class="s">ns data · copie à jour,</text>
+<text x="972" y="459" class="s">prend le relais si panne</text>
+<rect x="960" y="560" width="220" height="84" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="972" y="583" class="b">Prometheus</text>
+<text x="972" y="602" class="s">ns monitoring · métriques</text>
+<text x="972" y="619" class="s">nœuds, Émarge, base</text>
+<rect x="1140" y="568" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="1156" y="582" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="960" y="700" width="220" height="80" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="972" y="723" class="b">Loki</text>
+<text x="972" y="742" class="s">ns monitoring</text>
+<text x="972" y="759" class="s">journaux, 7 jours</text>
+<rect x="1140" y="708" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="1156" y="722" text-anchor="middle" class="n" fill="#b45309">×1</text>
+<rect x="1290" y="260" width="210" height="84" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="1302" y="283" class="b">Sauvegarde</text>
+<text x="1302" y="302" class="s">ns data · chaque nuit</text>
+<text x="1302" y="319" class="s">à 02:30 (pg_dump)</text>
+<rect x="1290" y="400" width="210" height="84" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+<text x="1302" y="423" class="b">Volume mimir</text>
+<text x="1302" y="442" class="s">ns data · 7 jours</text>
+<text x="1302" y="459" class="s">de sauvegardes</text>
+<rect x="1290" y="560" width="210" height="84" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="1302" y="583" class="b">Alertmanager</text>
+<text x="1302" y="602" class="s">ns monitoring · un seul</text>
+<text x="1302" y="619" class="s">message par alerte</text>
+<rect x="1460" y="568" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="1476" y="582" text-anchor="middle" class="n" fill="#15803d">×2</text>
+<rect x="320" y="846" width="510" height="72" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+<text x="332" y="869" class="b">Plan de contrôle (Odin)</text>
+<text x="332" y="888" class="s">API Kubernetes · etcd · DNS interne asgard.internal (dnsmasq)</text>
+<rect x="790" y="854" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="806" y="868" text-anchor="middle" class="n" fill="#b45309">×1</text>
+<path d="M240,302 H320" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="280" y="294" text-anchor="middle" class="l" fill="#2563eb">HTTPS</text>
+<path d="M500,186 H610" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="555" y="178" text-anchor="middle" class="l" fill="#2563eb">/</text>
+<path d="M500,302 H610" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="555" y="294" text-anchor="middle" class="l" fill="#2563eb">/api</text>
+<path d="M500,426 H610" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="542" y="418" text-anchor="middle" class="l" fill="#2563eb">auth</text>
+<path d="M500,596 H610" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="528" y="588" text-anchor="middle" class="l" fill="#2563eb">grafana</text>
+<path d="M410,700 V640" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="418" y="674" text-anchor="start" class="l" fill="#334155">certificats</text>
+<path d="M720,344 V400" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="728" y="377" text-anchor="start" class="l" fill="#334155">clés publiques, par Traefik</text>
+<path d="M720,560 V484" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="728" y="527" text-anchor="start" class="l" fill="#334155">connexion (OIDC), par Traefik</text>
+<path d="M830,320 H960" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="895" y="312" text-anchor="middle" class="l" fill="#334155">SQL</text>
+<path d="M830,442 H905 V334 H960" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="866" y="434" text-anchor="middle" class="l" fill="#334155">SQL</text>
+<path d="M960,186 H895 V280 H830" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="888" y="240" text-anchor="end" class="l" fill="#334155">nombre de pods</text>
+<path d="M1180,186 H1235 V580 H1180" class="f" stroke="#0f766e" marker-end="url(#aobs)"/>
+<text x="1242" y="210" text-anchor="start" class="l" fill="#0f766e">signatures / min</text>
+<path d="M1070,400 V344" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="1078" y="377" text-anchor="start" class="l" fill="#334155">suit les écritures</text>
+<path d="M1290,302 H1180" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="1262" y="294" text-anchor="middle" class="l" fill="#334155">lit</text>
+<path d="M1395,344 V400" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="1403" y="377" text-anchor="start" class="l" fill="#334155">écrit</text>
+<path d="M830,590 H960" class="f" stroke="#0f766e" marker-end="url(#aobs)"/>
+<text x="895" y="582" text-anchor="middle" class="l" fill="#0f766e">métriques</text>
+<path d="M830,616 H895 V730 H960" class="f" stroke="#0f766e" marker-end="url(#aobs)"/>
+<text x="887" y="676" text-anchor="end" class="l" fill="#0f766e">journaux</text>
+<path d="M830,758 H960" class="f" stroke="#0f766e" marker-end="url(#aobs)"/>
+<text x="895" y="775" text-anchor="middle" class="l" fill="#0f766e">journaux</text>
+<path d="M1180,620 H1290" class="f" stroke="#0f766e" marker-end="url(#aobs)"/>
+<text x="1262" y="612" text-anchor="middle" class="l" fill="#0f766e">alertes</text>
+<path d="M1590,442 H1500" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="1555" y="434" text-anchor="middle" class="l" fill="#334155">récupère</text>
+<path d="M1500,596 H1590" class="f" stroke="#d97706" marker-end="url(#aout)"/>
+<text x="1552" y="588" text-anchor="middle" class="l" fill="#d97706">webhook</text>
+<path d="M1395,644 V746 H1590" class="f" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#anew)"/>
+<text x="1403" y="738" text-anchor="start" class="l" fill="#7c3aed">alerte Watchdog</text>
+<path d="M240,882 H320" class="f" stroke="#2563eb" marker-end="url(#ain)"/>
+<text x="280" y="874" text-anchor="middle" class="l" fill="#2563eb">6443</text>
+<path d="M560,846 V466 H610" class="f" stroke="#334155" marker-end="url(#aapp)"/>
+<text x="568" y="822" text-anchor="start" class="l" fill="#334155">vérifie les jetons</text>
+<rect x="30" y="966" width="1750" height="96" rx="8" fill="#ffffff" stroke="#cbd5e1"/><text x="46" y="990" class="b">Légende</text>
+<path d="M46,1014 H96" class="f" stroke="#2563eb" marker-end="url(#ain)"/><text x="104" y="1018" class="t">accès des personnes</text>
+<path d="M306,1014 H356" class="f" stroke="#334155" marker-end="url(#aapp)"/><text x="364" y="1018" class="t">échange entre composants</text>
+<path d="M606,1014 H656" class="f" stroke="#0f766e" marker-end="url(#aobs)"/><text x="664" y="1018" class="t">supervision</text>
+<path d="M816,1014 H866" class="f" stroke="#d97706" marker-end="url(#aout)"/><text x="874" y="1018" class="t">sortie vers Internet</text>
+<path d="M1076,1014 H1126" class="f" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#anew)"/><text x="1134" y="1018" class="t">prévu, pas encore en place</text>
+<rect x="46" y="1032" width="32" height="20" rx="10" fill="#dcfce7" stroke="#15803d"/><text x="62" y="1046" text-anchor="middle" class="n" fill="#15803d">×2</text><text x="88" y="1047" class="t">deux pods, un par worker (×3 : un par nœud)</text>
+<rect x="426" y="1032" width="32" height="20" rx="10" fill="#fef3c7" stroke="#b45309"/><text x="442" y="1046" text-anchor="middle" class="n" fill="#b45309">×1</text><text x="468" y="1047" class="t">un seul pod : recréé ailleurs après une panne, sauf Loki et Odin</text>
+<rect x="936" y="1034" width="16" height="16" fill="#e0f2fe" stroke="#0284c7"/><text x="960" y="1047" class="t">données stockées</text><text x="1126" y="1047" class="t">ns : namespace Kubernetes</text>
+</svg>

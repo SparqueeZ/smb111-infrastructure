@@ -125,7 +125,7 @@ Domaine interne : `asgard.internal`. Il est servi par dnsmasq sur Odin, sauf si 
 | Entrée HTTP/HTTPS | Traefik en DaemonSet sur les workers, ports hôtes 80 et 443 | `traefik` |
 | Certificats | cert-manager, ClusterIssuer `asgard-ca` | `cert-manager` |
 | Base de données | PostgreSQL en deux instances (CloudNativePG, D-19), une par worker, volumes local-path | `data` |
-| Identités | Keycloak 26.8.2 (une réplique, `auth.asgard.internal`), realm `asgard`, OIDC pour Kubernetes (kubelogin, préfixe `oidc:`), Grafana et Émarge. Voir D-09 et D-10 | `identity` |
+| Identités | Keycloak 26.8.2 (deux réplicas, D-19, `auth.asgard.internal`), realm `asgard`, OIDC pour Kubernetes (kubelogin, préfixe `oidc:`), Grafana et Émarge. Voir D-09 et D-10 | `identity` |
 | Application | Émarge, API et web à deux réplicas, anti-affinité Thor / Tyr | `emarge` |
 | Supervision | kube-prometheus-stack, Loki | `monitoring` |
 
@@ -153,7 +153,7 @@ Définie dans `terraform/environments/production/heimdall.tf`, attachée au tier
 | Sortie | 53/udp et tcp | 10.0.50.1 (DNS du lab) |
 | Sortie | tout le reste | refusé (règle 910) |
 
-Les échanges entre nœuds (VXLAN, kubelet, etcd) restent dans le tier : l'ACL ne les voit pas. La matrice des flux détaillée est au lot 10.
+Les échanges entre nœuds (VXLAN, kubelet, etcd) restent dans le tier : l'ACL ne les voit pas. Détail port par port : [matrice des flux](../security/matrice-flux.md). Schémas : [docs/schemas](../schemas/README.md).
 
 ## 8. Hypothèses et points ouverts
 
