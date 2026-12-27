@@ -1,5 +1,12 @@
 ---
-# Point d'entrée : applique tout le socle dans l'ordre.
+# Point d'entrée : installe toute la plateforme dans l'ordre, de la configuration des nœuds à
+# la mise à l'échelle d'Émarge. L'ordre compte : chaque playbook s'appuie sur les précédents.
+#
+# Volontairement absents :
+#   07, 17   kubeconfig du poste, à lancer par chaque membre
+#   20       jeu de démonstration, efface les données d'Émarge
+#   25       pannes provoquées pour tester les alertes
+#   backup, restore, maintenance, verify   exploitation, à la demande
 - name: Socle système
   ansible.builtin.import_playbook: 01_base.yml
 
@@ -44,3 +51,29 @@
 
 - name: Authentification Kubernetes par Keycloak
   ansible.builtin.import_playbook: 16_oidc_kubernetes.yml
+
+- name: Application Émarge
+  ansible.builtin.import_playbook: 18_emarge.yml
+
+# Après Émarge et Keycloak : ses contrôles vérifient qu'ils répondent encore une fois cloisonnés.
+- name: Cloisonnement réseau
+  ansible.builtin.import_playbook: 19_network_policies.yml
+
+- name: Métriques du control plane
+  ansible.builtin.import_playbook: 21_metriques_control_plane.yml
+
+# Avant 23, 24, 26 et 27, qui utilisent les types de l'operator (ServiceMonitor, PrometheusRule).
+- name: Supervision
+  ansible.builtin.import_playbook: 22_monitoring.yml
+
+- name: Journaux
+  ansible.builtin.import_playbook: 23_journaux.yml
+
+- name: Alertes
+  ansible.builtin.import_playbook: 24_alertes.yml
+
+- name: Sauvegardes
+  ansible.builtin.import_playbook: 26_sauvegardes.yml
+
+- name: Mise à l'échelle d'Émarge
+  ansible.builtin.import_playbook: 27_keda.yml

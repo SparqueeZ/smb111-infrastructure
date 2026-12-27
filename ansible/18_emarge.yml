@@ -99,6 +99,29 @@
         definition: "{{ lookup('ansible.builtin.template', emarge_manifests ~ '/deployments.yaml') | from_yaml_all | list }}"
       tags: [emarge]
 
+    # Le manifeste de l'API ne fixe pas « replicas » : KEDA s'en charge (27_keda.yml, D-18). Sur
+    # un cluster neuf, KEDA n'est pas encore là et Kubernetes ne crée qu'un pod : on passe à
+    # deux. Ensuite KEDA garde au moins deux pods, et cette tâche ne fait plus rien.
+    - name: Lire le nombre de réplicas de l'API
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        name: emarge-api
+        namespace: emarge
+      register: emarge_api_deploye
+      tags: [emarge]
+
+    - name: Donner deux réplicas à l'API en attendant KEDA
+      kubernetes.core.k8s_scale:
+        kubeconfig: /etc/kubernetes/admin.conf
+        api_version: apps/v1
+        kind: Deployment
+        name: emarge-api
+        namespace: emarge
+        replicas: 2
+        wait_timeout: 300
+      when: (emarge_api_deploye.resources | first).spec.replicas | int < 2
+      tags: [emarge]
+
     - name: Attendre les Deployments
       kubernetes.core.k8s_info:
         kind: Deployment

@@ -27,7 +27,7 @@ Ansible configure les trois nœuds créés par Terraform : système, durcissemen
 | `roles/containerd` | containerd 2.x, `SystemdCgroup = true`, image pause, `/etc/crictl.yaml` |
 | `roles/kubernetes` | Dépôt `pkgs.k8s.io`, kubeadm, kubelet, kubectl et crictl (`cri-tools`) en version exacte, `apt-mark hold` |
 | `01_base.yml`, `02_containerd.yml`, `03_kubernetes.yml` | Un playbook par étape |
-| `site.yml` | Enchaîne les trois |
+| `site.yml` | Enchaîne tous les playbooks d'installation, de `01` à `27`. Absents : `07` et `17` (poste), `20` (efface les données d'Émarge), `25` (pannes provoquées) |
 
 ## Exécution
 
